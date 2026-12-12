@@ -1,0 +1,16 @@
+# Rahasia: API key Gemini
+.streamlit/secrets.toml
+.env
+
+# Data lokal
+*.db
+*.db-wal
+*.db-shm
+export/
+
+# Python
+__pycache__/
+.pytest_cache/
+
+# Pilihan sumber data dari admin
+settings.json

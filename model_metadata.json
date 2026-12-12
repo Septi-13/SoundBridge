@@ -1,0 +1,52 @@
+{
+  "best_model": "Random Forest",
+  "dataset_source": "dataset_soundbridge_esc50_dummy.csv",
+  "total_samples": 500,
+  "feature_columns": [
+    "sound_rms",
+    "sound_peak",
+    "sound_std",
+    "crest_factor",
+    "peak_count",
+    "duration_high",
+    "vib_active",
+    "vib_pulse_count"
+  ],
+  "classes": [
+    "ketukan_normal",
+    "gedoran_darurat",
+    "teriakan_alarm",
+    "bel_panggilan",
+    "background_noise"
+  ],
+  "metrics": {
+    "model": "Random Forest",
+    "train_acc": 0.98,
+    "test_acc": 0.85,
+    "macro_f1": 0.8487,
+    "overfit_gap": 0.13
+  },
+  "all_models": [
+    {
+      "model": "Random Forest",
+      "train_acc": 0.98,
+      "test_acc": 0.85,
+      "macro_f1": 0.8487,
+      "overfit_gap": 0.13
+    },
+    {
+      "model": "KNN (k=5)",
+      "train_acc": 0.855,
+      "test_acc": 0.79,
+      "macro_f1": 0.7897,
+      "overfit_gap": 0.065
+    },
+    {
+      "model": "MLP Neural Net",
+      "train_acc": 0.9125,
+      "test_acc": 0.82,
+      "macro_f1": 0.82,
+      "overfit_gap": 0.0925
+    }
+  ]
+}

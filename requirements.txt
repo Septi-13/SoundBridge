@@ -1,0 +1,7 @@
+streamlit>=1.40
+plotly
+pandas
+paho-mqtt>=2.0
+pyserial          # untuk serial_receiver.py
+pytest            # untuk tes
+google-genai      # opsional, untuk ringkasan Gemini

@@ -1,0 +1,18 @@
+# Dibaca otomatis kalau `streamlit run app.py` dijalankan dari folder ini.
+[server]
+enableStaticServing = true   # menyajikan folder static/ (font lokal, jalan tanpa internet)
+
+[theme]
+font = "Manrope, sans-serif"                   # teks biasa
+headingFont = "'Plus Jakarta Sans', sans-serif" # judul / heading
+headingFontWeights = [800, 700, 700, 600, 600, 600]
+
+[[theme.fontFaces]]
+family = "Manrope"
+url = "app/static/Manrope.ttf"
+weight = "200 800"
+
+[[theme.fontFaces]]
+family = "Plus Jakarta Sans"
+url = "app/static/PlusJakartaSans.ttf"
+weight = "200 800"
