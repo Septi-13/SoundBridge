@@ -31,11 +31,19 @@ import simulator as sim
 
 st.set_page_config(page_title="SoundBridge Home+", page_icon=":material/hearing:", layout="wide")
 
+# Mode terang/gelap mengikuti pengaturan perangkat (atau menu Settings -> Theme)
+DARK = getattr(getattr(st.context, "theme", None), "type", None) == "dark"
+T = (dict(tx="#e8ebf2", tx2="#a9b0bf", card="#1a1f2a", line="#2a3140", bar="#c9d1e0", grid="#2a3140",
+          idbg="#0b0d12", idline="#262c3a", off="#1b1f29") if DARK else
+     dict(tx="#14171f", tx2="#4b5263", card="#ffffff", line="#e6e8ee", bar="#2b3240", grid="#eef0f4",
+          idbg="linear-gradient(180deg,#f2f7ff,#fff)", idline="#d7e3f6", off="#e7ebf2"))
+
 # Font lokal (static/, diatur di .streamlit/config.toml) juga untuk grafik Plotly
 pio.templates["soundbridge"] = go.layout.Template(layout=dict(
-    font=dict(family="Manrope, sans-serif"),
-    title=dict(font=dict(family="Plus Jakarta Sans, sans-serif"))))
-pio.templates.default = "plotly+soundbridge"
+    font=dict(family="Manrope, sans-serif", color=T["tx"]),
+    title=dict(font=dict(family="Plus Jakarta Sans, sans-serif")),
+    paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="rgba(0,0,0,0)"))
+pio.templates.default = ("plotly_dark" if DARK else "plotly") + "+soundbridge"
 
 APP_DIR = Path(__file__).parent
 SETTINGS = APP_DIR / "settings.json"
@@ -47,7 +55,12 @@ LABEL_INFO = {  # (nama tampilan, ikon, warna)
     "gedoran_darurat":  ("Gedoran darurat", "alert", "#e8740c"),
     "teriakan_alarm":   ("Teriakan / alarm", "alert", "#d62a2a"),
     "background_noise": ("Kebisingan latar", "volume", "#9aa0a6"),
+    # info suara sekitar: tampil di tabel + notifikasi kecil, tanpa getar
+    "suara_anjing":      ("Suara anjing", "volume", "#8a5a2b"),
+    "suara_orang":       ("Suara orang", "user", "#14998a"),
+    "klakson_kendaraan": ("Klakson", "volume", "#5b7894"),
 }
+INFO = {"suara_anjing", "suara_orang", "klakson_kendaraan"}
 CLASSES = ["tamu", "gedoran_darurat", "teriakan_alarm"]  # kelas yang dikirim sebagai kejadian
 
 
@@ -70,7 +83,7 @@ TILE_COLORS = {"blue": "#2a78d6", "amber": "#d98a0b", "red": "#d62a2a", "grey": 
 PILL = {"notified": ("Diberitahukan", "#2a78d6"), "filtered": ("Disaring", "#6b7280"),
         "escalating": ("Darurat aktif", "#d62a2a"), "acknowledged": ("Dikonfirmasi", "#6d3fd6"),
         "replied": ("Dibalas", "#1baf6a")}
-NODE_NAMES = {"node1": "Node Pintu"}
+NODE_NAMES = {"node1": "ESP32 1 · Sensor", "node2": "ESP32 2 · Output"}
 ACTION_ID = {"reply_1": "Balasan 1: “Sebentar, saya keluar”",
              "reply_2": "Balasan 2: “Taruh paket di teras”", "ack": "Konfirmasi"}
 
@@ -109,17 +122,26 @@ def darker(hex_color: str, f: float = 0.78) -> str:
     return "#" + "".join(f"{int(int(h[i:i + 2], 16) * f):02x}" for i in (0, 2, 4))
 
 
+def lighter(hex_color: str, f: float = 0.5) -> str:
+    """Campur warna dengan putih (f=0 asli, f=1 putih), untuk teks berwarna di mode gelap."""
+    h = hex_color.lstrip("#")
+    return "#" + "".join(f"{int(int(h[i:i + 2], 16) + (255 - int(h[i:i + 2], 16)) * f):02x}" for i in (0, 2, 4))
+
+
 def pill(text, color):
-    return (f"<span class='pill' style='background:{rgba(color, .13)};color:{darker(color, .85)}'>"
-            f"{html.escape(str(text))}</span>")
+    style = (f"background:{rgba(color, .24)};color:{lighter(color, .55)};box-shadow:inset 0 0 0 1px {rgba(color, .5)}"
+             if DARK else f"background:{rgba(color, .13)};color:{darker(color, .85)}")
+    return f"<span class='pill' style='{style}'>{html.escape(str(text))}</span>"
 
 
 def tiles(items, cols=None):
     """Kotak angka berwarna. items: (label, nilai, warna, tooltip)."""
     body = "".join(
-        f'<div class="tile" title="{tip}" style="background:{rgba(TILE_COLORS[c], .07)};'
-        f'border-color:{rgba(TILE_COLORS[c], .35)}"><div class="lbl" style="color:{darker(TILE_COLORS[c], .8)}">'
-        f'{lbl}</div><div class="val" style="color:{darker(TILE_COLORS[c], .75)}">{val}</div></div>'
+        f'<div class="tile" title="{tip}" style="background:{rgba(TILE_COLORS[c], .16 if DARK else .07)};'
+        f'border-color:{rgba(TILE_COLORS[c], .5 if DARK else .35)}"><div class="lbl" style="color:'
+        f'{lighter(TILE_COLORS[c], .55) if DARK else darker(TILE_COLORS[c], .8)}">{lbl}</div>'
+        f'<div class="val" style="color:{lighter(TILE_COLORS[c], .35) if DARK else darker(TILE_COLORS[c], .75)}">'
+        f'{val}</div></div>'
         for lbl, val, c, tip in items)
     n = cols or len(items)
     st.markdown(f'<div class="tiles" style="grid-template-columns:repeat({n},1fr)">{body}</div>',
@@ -142,7 +164,7 @@ def html_table(header, rows, widths=None, right=()):
 def chart(fig, height):
     fig.update_layout(height=height, paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="rgba(0,0,0,0)",
                       margin=dict(t=10, l=10, r=10, b=10), legend_title=None)
-    fig.update_xaxes(gridcolor="#eef0f4"); fig.update_yaxes(gridcolor="#eef0f4")
+    fig.update_xaxes(gridcolor=T["grid"]); fig.update_yaxes(gridcolor=T["grid"])
     st.plotly_chart(fig, use_container_width=True, theme=None, config={"displayModeBar": False})
 
 
@@ -234,6 +256,39 @@ st.markdown("""<style>
 }
 </style>""", unsafe_allow_html=True)
 
+st.markdown(f"""<style>
+/* kotak identifikasi suara (di dalam panel Sensor waktu nyata) */
+.idbox{{background:{T["idbg"]};border:1px solid {T["idline"]};border-radius:14px;padding:14px 16px;
+  display:flex;flex-direction:column;gap:8px}}
+.idbox .idh{{font-size:.75rem;letter-spacing:.05em;text-transform:uppercase;font-weight:700;color:{T["tx2"]}}}
+.idbox .eq{{display:flex;gap:4px;align-items:flex-end;height:104px}}
+.idbox .col{{display:flex;flex-direction:column-reverse;gap:3px;flex:1}}
+.idbox .seg{{height:7px;border-radius:2px;background:{T["off"]}}}
+.idbox .lab{{display:flex;align-items:center;gap:9px}}
+.idbox .lab i{{width:12px;height:12px;border-radius:4px;display:block;flex:none}}
+.idbox .lab b{{font-family:'Plus Jakarta Sans',sans-serif;font-size:1.35rem;font-weight:800;color:{"#fff" if DARK else T["tx"]};line-height:1.2}}
+.idbox .sub{{font-size:.84rem;color:{T["tx2"]}}}
+.idbox .pill{{align-self:flex-start}}
+</style>""", unsafe_allow_html=True)
+
+if DARK:  # warna panel buatan sendiri untuk mode gelap
+    st.markdown(f"""<style>
+.st-key-nodepanel,.st-key-gaugepanel,[class*="st-key-panel_"],.tblwrap,.who,.st-key-loginbox{{color:{T["tx"]}}}
+.st-key-nodepanel p,.st-key-gaugepanel p,[class*="st-key-panel_"] p,.tblwrap td,.who div{{color:{T["tx"]}}}
+[data-testid="stMain"]{{background:linear-gradient(180deg,#0f1218 0%,#121620 60%)}}
+.who,.tblwrap,.st-key-nodepanel,[class*="st-key-panel_"],.st-key-loginbox{{background:{T["card"]};border-color:{T["line"]}}}
+.sbtable th{{color:{T["tx2"]};background:#202634;border-bottom-color:{T["line"]}}}
+.sbtable td{{border-bottom-color:{T["line"]}}}
+.sensorval{{color:{T["tx2"]}}}.sensorval b{{color:{T["tx"]}}}
+.chip{{background:#202634;border-color:{T["line"]};color:{T["tx"]}}}
+.disc{{background:rgba(217,138,11,.12);border-color:rgba(217,138,11,.45);color:#f3d9a4}}
+.st-key-filter_kelas button[aria-pressed="true"]:nth-of-type(1){{background:rgba(42,120,214,.22)!important;color:#9cc3ff!important}}
+.st-key-filter_kelas button[aria-pressed="true"]:nth-of-type(2){{background:rgba(232,116,12,.22)!important;color:#ffbe85!important}}
+.st-key-filter_kelas button[aria-pressed="true"]:nth-of-type(3){{background:rgba(214,42,42,.22)!important;color:#ff9c9c!important}}
+.st-key-filter_kelas button[aria-pressed="false"]{{background:{T["card"]}!important;border-color:{T["line"]}!important;color:#6b7280!important}}
+.statuscard{{box-shadow:0 10px 24px -12px rgba(0,0,0,.8)}}
+</style>""", unsafe_allow_html=True)
+
 BRAND = (f'<div class="brand"><div class="logo">{icon("bell", 20, "#fff")}</div>SoundBridge Home+</div>')
 
 # ---------------------------------------------------------------- login
@@ -246,7 +301,7 @@ if "role" not in st.session_state:
         with st.container(key="loginbox"):
             st.markdown(BRAND.replace('class="brand"', 'class="brand" style="justify-content:center"'),
                         unsafe_allow_html=True)
-            st.markdown("<p style='text-align:center;color:#4b5263;margin:-6px 0 14px'>"
+            st.markdown(f"<p style='text-align:center;color:{T['tx2']};margin:-6px 0 14px'>"
                         "Silakan masuk ke akun Anda</p>", unsafe_allow_html=True)
             with st.form("login", border=False):
                 username = st.text_input("Nama pengguna")
@@ -284,6 +339,16 @@ function show(){
   if (!P.isSecureContext) { s.textContent = 'Notifikasi sistem butuh HTTPS; getar dan peringatan layar tetap aktif.'; return; }
   s.textContent = N.permission === 'granted' ? 'Notifikasi aktif.' : N.permission === 'denied' ? 'Notifikasi diblokir di pengaturan browser.' : '';
 }
+let last = '';
+window.addEventListener('storage', ev => {   // kejadian baru dari dashboard -> getarkan HP dari bingkai ini
+  if (ev.key !== 'sb-alert' || !ev.newValue) return;
+  try {
+    const a = JSON.parse(ev.newValue);
+    if (a.id === last) return; last = a.id;
+    try { navigator.vibrate && navigator.vibrate(a.p); } catch (e) {}
+    try { P.navigator.vibrate && P.navigator.vibrate(a.p); } catch (e) {}
+  } catch (e) {}
+});
 b.onclick = async () => {
   try { P.navigator.vibrate && P.navigator.vibrate(120); } catch (e) {}
   try { if (P.Notification && P.isSecureContext) await P.Notification.requestPermission(); } catch (e) {}
@@ -320,7 +385,8 @@ with st.sidebar:
                 st.write("Belum ada.")
             for r in rej.itertuples():
                 st.markdown(f"{r.ts:%d/%m %H:%M:%S} `{r.topic}`: {r.reason}")
-    components.html(NOTIF_HTML, height=74)
+    components.html(NOTIF_HTML.replace("#d9dce3", T["line"]).replace("background:#fff", f"background:{T['card']}")
+                    .replace("color:#2b3040", f"color:{T['tx']}").replace("color:#4b5263", f"color:{T['tx2']}"), height=74)
     if st.button("Keluar", icon=":material/logout:"):
         for k in ("role", "username", "seen_event"):
             st.session_state.pop(k, None)
@@ -336,6 +402,7 @@ def ensure_seed():
         st.session_state.pending = []      # balasan yang dijadwalkan
         st.session_state.node1 = sim.FakeNode1()
         ingest.handle(con, *sim.status("node1", True), source="sim")
+        ingest.handle(con, *sim.status("node2", True), source="sim")
 
 
 def sim_tick():
@@ -348,6 +415,7 @@ def sim_tick():
         t += timedelta(seconds=1)
     st.session_state.last_sensor = t - timedelta(seconds=1)
     ingest.handle(con, *sim.heartbeat("node1"), source="sim")
+    ingest.handle(con, *sim.heartbeat("node2"), source="sim")
     if random.random() < 0.12:
         t, p, ev = st.session_state.node1.event()
         ingest.handle(con, t, p, source="sim")
@@ -387,36 +455,64 @@ def svg_bars(values, colors, titles, symmetric=True, height=120, w=1000):
             f'display:block">{"".join(lines)}</svg>')
 
 
-def sensor_panel():
-    """Data sensor waktu nyata: tingkat suara INMP441 + getaran SW-420."""
+def id_box(s, df, now):
+    """Kotak identifikasi: equalizer = tingkat suara 12 detik terakhir, lalu suara yang dikenali ESP32 2."""
+    lv = (((s.sound_dbfs.tail(12) + 70) / 60).clip(0, 1) * 10).round().astype(int).tolist()
+    lv = [0] * (12 - len(lv)) + lv
+    cols = []
+    for l in lv:
+        segs = []
+        for k in range(10):
+            c = "#22c55e" if k < 5 else "#eab308" if k < 8 else "#ef4444"
+            glow = f";box-shadow:0 0 6px {rgba(c, .6)}" if DARK else ""
+            segs.append(f'<div class="seg" style="background:{c}{glow}"></div>' if k < l else '<div class="seg"></div>')
+        cols.append(f'<div class="col">{"".join(segs)}</div>')
+    shown = df[df.status != "filtered"] if not df.empty else df
+    e = shown.iloc[-1] if len(shown) else None
+    if e is not None and e.ts > now - timedelta(seconds=30):
+        color = COLORS[e.label]
+        name, sub = NAMES[e.label], f"keyakinan {e.confidence:.0%} · {e.ts:%H.%M.%S}"
+        tag = pill("Info suara sekitar", color) if e.label in INFO else pill(*PILL.get(e.status, (e.status, "#6b7280")))
+    else:
+        color, name, tag = "#6b7280", "Tidak ada suara dikenali", ""
+        sub = "Hanya suara latar" + (f" · terakhir: {NAMES[e.label]} {e.ts:%H.%M.%S}" if e is not None else "")
+    st.markdown(f'<div class="idbox"><div class="idh">Identifikasi suara</div><div class="eq">{"".join(cols)}</div>'
+                f'<div class="lab"><i style="background:{color}"></i><b{" style=font-size:1.05rem" if not tag else ""}>'
+                f'{html.escape(name)}</b></div>'
+                f'<div class="sub">{sub}</div>{tag}</div>', unsafe_allow_html=True)
+
+
+def sensor_panel(df=None, now=None):
+    """Data sensor waktu nyata: tingkat suara INMP441 + getaran SW-420 + kotak identifikasi suara."""
     s = db.load_sensor(con, 90)
     with st.container(key="panel_sensor"):
         panel_title("Sensor waktu nyata", "act")
         if s.empty:
-            st.markdown("Belum ada bacaan sensor dari Node Pintu.")
+            st.markdown("Belum ada bacaan sensor dari ESP32 1.")
             return
         cur = s.iloc[-1]
         s = s.tail(60)
-        c1, c2 = st.columns([2, 1], gap="large")
+        c1, c3 = st.columns([2.6, 1], gap="large")
+        with c3:
+            id_box(s, df if df is not None else db.load_events(con), now or datetime.now())
         with c1:
             st.markdown(f"<div class='sensorval'>{icon('mic', 16)} Tingkat suara <b>{cur.sound_dbfs:.0f} dBFS</b>"
                         f"</div>", unsafe_allow_html=True)
             amp = (((s.sound_dbfs + 70) / 60).clip(0, 1) ** 1.6).rolling(3, center=True, min_periods=1).mean()
-            colors = [COLORS[l] if isinstance(l, str) and l != "background_noise" else "#2b3240" for l in s.label]
+            colors = [COLORS[l] if isinstance(l, str) and l != "background_noise" else T["bar"] for l in s.label]
             titles = [f"{t:%H:%M:%S} · {d:.1f} dBFS" + (f" · {NAMES[l]}" if isinstance(l, str) else "")
                       for t, d, l in zip(s.ts, s.sound_dbfs, s.label)]
-            st.markdown(svg_bars(amp.tolist(), colors, titles, height=100), unsafe_allow_html=True)
-        with c2:
+            st.markdown(svg_bars(amp.tolist(), colors, titles, height=80), unsafe_allow_html=True)
             lv = ["tidak ada", "ringan", "kuat"][int(cur.vibration_level)]
             st.markdown(f"<div class='sensorval'>{icon('door', 16)} Getar pintu <b>{lv}</b></div>",
                         unsafe_allow_html=True)
-            v = s.tail(30)
+            v = s.tail(60)
             vr = v.vibration_raw if v.vibration_raw.notna().any() else v.vibration_level * 2000
             vcol = {0: rgba("#e8740c", .45), 1: "#e8740c", 2: "#b3420a"}
             vtitles = [f"{t:%H:%M:%S} · ADC {int(r) if pd.notna(r) else '-'} · level {int(l)}"
                        for t, r, l in zip(v.ts, v.vibration_raw, v.vibration_level)]
             st.markdown(svg_bars((vr / 4095).clip(0, 1).tolist(), [vcol[int(l)] for l in v.vibration_level],
-                                 vtitles, symmetric=True, height=100, w=480), unsafe_allow_html=True)
+                                 vtitles, symmetric=True, height=70, w=1000), unsafe_allow_html=True)
     st.write("")
 
 
@@ -426,9 +522,14 @@ def notify(e):
     title = f"DARURAT: {NAMES[e.label]}" if darurat else f"{NAMES[e.label]} terdeteksi"
     body = f"{e.ts:%H.%M.%S} · keyakinan {e.confidence:.0%}"
     st.toast(f"**{title}** · {body}", icon=":material/warning:" if darurat else ":material/notifications:")
+    if e.label in INFO:  # info suara sekitar: cukup notifikasi kecil di layar, tanpa getar
+        return
     pattern = "[600,200,600,200,600]" if darurat else "[200,100,200]"
+    # Browser HP hanya mengizinkan getar dari bingkai yang pernah disentuh pengguna. Bingkai ini baru dibuat,
+    # jadi sinyalnya diteruskan lewat localStorage ke tombol "Aktifkan notifikasi & getar" (bingkai yang disentuh).
     components.html(f"""<script>
 const P = window.parent;
+try {{ localStorage.setItem('sb-alert', JSON.stringify({{id: {json.dumps(str(e.event_id))}, p: {pattern}, t: Date.now()}})); }} catch (e) {{}}
 try {{ P.navigator.vibrate && P.navigator.vibrate({pattern}); }} catch (e) {{}}
 try {{ if (P.Notification && P.Notification.permission === 'granted')
   new P.Notification({json.dumps(title)}, {{body: {json.dumps(body)}, tag: {json.dumps(str(e.event_id))},
@@ -513,7 +614,7 @@ tab_live, tab_hist = tabs[0], tabs[1]
 
 # ---------------------------------------------------------------- PEMANTAUAN
 with tab_live:
-    @st.fragment(run_every=2)
+    @st.fragment(run_every=1)
     def live():
         if mode == "Simulasi":
             sim_tick()
@@ -532,8 +633,9 @@ with tab_live:
                 st.session_state.seen_event = key
                 notify(newest)
 
-        esc = df[df.status == "escalating"] if not df.empty else df
-        recent = df[(df.ts > now - timedelta(seconds=30)) & (df.status == "notified")] if not df.empty else df
+        esc = df[df.status == "escalating"] if not df.empty else df   # tampil sampai push button ditekan
+        recent = (df[(df.ts > now - timedelta(seconds=30)) & (df.status == "notified") & ~df.label.isin(INFO)]
+                  if not df.empty else df)
         focus = None
         if len(esc):
             focus = e = esc.iloc[-1]; color = COLORS[e.label]
@@ -559,7 +661,7 @@ with tab_live:
              "Suara tamu tanpa getaran pintu (kemungkinan suara TV/HP)"),
             ("Rata-rata waktu respons", f"{rt.mean():.1f} dtk".replace(".", ",") if len(rt) else "–", "purple", ""),
         ])
-        sensor_panel()
+        sensor_panel(df, now)
 
         left, right = st.columns([3, 2], gap="medium")
         with left:
@@ -591,11 +693,11 @@ with tab_live:
                     fig = go.Figure(go.Indicator(
                         mode="gauge+number", value=g.confidence * 100,
                         number={"suffix": "%", "font": {"family": "Plus Jakarta Sans, sans-serif",
-                                                        "weight": 800, "size": 52, "color": "#14171f"}},
-                        title={"text": NAMES[g.label], "font": {"size": 20, "color": "#3b4150"}},
+                                                        "weight": 800, "size": 52, "color": "#fff" if DARK else "#14171f"}},
+                        title={"text": NAMES[g.label], "font": {"size": 20, "color": T["tx"]}},
                         gauge={"axis": {"range": [0, 100], "tickcolor": "#9aa0a6", "tickvals": [0, 20, 40, 60, 80, 100]},
                                "bar": {"color": bar, "thickness": 0.32},
-                               "bgcolor": "rgba(255,255,255,.85)", "borderwidth": 1,
+                               "bgcolor": "rgba(255,255,255,.05)" if DARK else "rgba(255,255,255,.85)", "borderwidth": 1,
                                "bordercolor": rgba(color, .3),
                                "threshold": {"line": {"color": darker(color, .6), "width": 3},
                                              "thickness": 0.9, "value": thr * 100}}))
@@ -603,16 +705,16 @@ with tab_live:
                                       paper_bgcolor="rgba(0,0,0,0)")
                     st.plotly_chart(fig, use_container_width=True, theme=None, config={"displayModeBar": False})
                     if low:
-                        st.markdown(f'<p class="lowconf" style="color:{darker(color, .7)}">'
+                        st.markdown(f'<p class="lowconf" style="color:{lighter(color, .45) if DARK else darker(color, .7)}">'
                                     f'Di bawah ambang {thr:.0%}: model kurang yakin</p>', unsafe_allow_html=True)
                 else:
                     st.markdown("Belum ada prediksi.")
             st.write("")
             with st.container(key="nodepanel"):
                 panel_title("Status perangkat")
-                n1 = nodes[nodes.node == "node1"] if not nodes.empty else nodes
+                n1 = nodes[nodes.node.isin(NODE_NAMES)] if not nodes.empty else nodes
                 if n1.empty:
-                    st.markdown("Node Pintu belum melapor.")
+                    st.markdown("Perangkat belum melapor.")
                 for h in n1.itertuples():
                     age = (now - h.last_seen.to_pydatetime()).total_seconds() if pd.notna(h.last_seen) else 1e9
                     ok = h.online == 1 and age < 30   # heartbeat tiap 10 dtk, toleransi 3x
@@ -793,7 +895,7 @@ if IS_ADMIN:
                         with st.container(key="panel_cm"):
                             panel_title("Matriks kebingungan (confusion matrix)")
                             fig = px.imshow(m["confusion_matrix"], x=names, y=names, text_auto=True,
-                                            color_continuous_scale=[[0, "#f4f7fc"], [1, COLORS["tamu"]]],
+                                            color_continuous_scale=[[0, T["card"] if DARK else "#f4f7fc"], [1, COLORS["tamu"]]],
                                             labels=dict(x="Prediksi", y="Label sebenarnya", color="Jumlah"))
                             fig.update_traces(textfont=dict(size=15, family="Plus Jakarta Sans, sans-serif"))
                             fig.update_layout(coloraxis_showscale=False)

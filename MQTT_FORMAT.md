@@ -27,10 +27,10 @@ Random Forest dan mengirim hasilnya (`node2/event`).
 | `soundbridge/node2/event` | ESP32 2 | dashboard | saat ada kejadian | tidak |
 | `soundbridge/node1/heartbeat`, `soundbridge/node2/heartbeat` | masing-masing | dashboard | 10 dtk | tidak |
 | `soundbridge/node1/status`, `soundbridge/node2/status` | masing-masing + broker (LWT) | dashboard | saat konek/putus | **ya** |
-| `soundbridge/<pengirim>/action` | *cadangan* (Quick Reply) | ESP32 2, dashboard | saat tombol ditekan | tidak |
+| `soundbridge/node2/action` | ESP32 2 (push button konfirmasi) | dashboard | saat tombol ditekan | tidak |
 
 Subscribe:
-- ESP32 2: `soundbridge/node1/features` (dan `soundbridge/+/action` kalau Quick Reply dipakai).
+- ESP32 2: `soundbridge/node1/features`.
 - Dashboard: `soundbridge/#`.
 
 ```
@@ -94,7 +94,7 @@ Hasil Random Forest + sensor fusion. Dikirim saat ada kejadian (tidak perlu untu
 | Field | Tipe | Wajib | Aturan |
 |---|---|---|---|
 | `id` | teks ≤40 | **ya** | Unik per kejadian: `<bootId ESP32 2>-<nomor urut>` |
-| `label` | teks | **ya** | `ketukan_normal`, `gedoran_darurat`, `teriakan_alarm`, `bel_panggilan`, `background_noise` (sama dengan `classes` model). `tamu` juga diterima. |
+| `label` | teks | **ya** | Salah satu dari 8 kelas model (sama dengan `classes` di `model_metadata.json`): `ketukan_normal`, `bel_panggilan`, `gedoran_darurat`, `teriakan_alarm`, `suara_anjing`, `suara_orang`, `klakson_kendaraan`, `background_noise`. `tamu` juga diterima. |
 | `confidence` | angka 0..1 | **ya** | Probabilitas kelas pemenang dari Random Forest (bukan persen) |
 | `vibration_level` | int 0..2 | **ya** | Dari `vib_active` / `vib_pulse_count` jendela yang diklasifikasi |
 | `status` | teks | **ya** | `notified` = diteruskan ke pengguna; `filtered` = ketukan tanpa getar (kemungkinan suara TV/HP), tidak mengganggu pengguna; `escalating` = darurat |
@@ -107,6 +107,9 @@ Aturan fusion (dari proposal):
 - `bel_panggilan` tidak wajib disertai getar.
 - `gedoran_darurat` dan `teriakan_alarm` = darurat, `status:"escalating"`, ambang keyakinan 70%.
   Kelas lain ambang 75%.
+- `suara_anjing`, `suara_orang`, `klakson_kendaraan` = **info suara sekitar**: `status:"notified"`,
+  tanpa getar. Dashboard menampilkannya di tabel dan notifikasi kecil saja.
+- `background_noise` tidak perlu dikirim.
 - Dashboard menampilkan `ketukan_normal` dan `bel_panggilan` sebagai **"Tamu"**.
 
 ## 4. `soundbridge/<node>/heartbeat` (kedua ESP32)
@@ -123,17 +126,21 @@ pesan apa pun selama 30 detik, atau kalau broker mengirim LWT `{"online":false}`
 Saat `mqtt.connect(...)`, daftarkan *last will*: topik `soundbridge/<node>/status`, payload
 `{"online":false}`, retained. Begitu tersambung, publish `{"online":true}` retained.
 
-## 6. `soundbridge/<pengirim>/action` (cadangan untuk Quick Reply)
+## 6. `soundbridge/node2/action` (push button konfirmasi di ESP32 2)
 
-Belum dipakai di diagram 6.0. Disiapkan kalau nanti ada tombol balasan (di dashboard atau ESP32).
+Penghuni menekan push button di ESP32 2 untuk menyatakan "saya sudah melihat peringatan darurat".
 
 ```json
-{"v":1,"ref":"9b01e2aa-57","action":"reply_1"}
+{"v":1,"ref":"9b01e2aa-57","action":"ack"}
 ```
 
-`ref` = `id` kejadian yang dijawab. `action`: `reply_1` ("Sebentar, saya keluar"), `reply_2`
-("Taruh paket di teras"), `ack` (konfirmasi darurat). Dashboard menghitung waktu respons dari sini.
-Tanpa topik ini, kolom Aksi dan grafik waktu respons di dashboard kosong.
+- `ref` = `id` **event darurat terakhir** (status `escalating`) yang dikirim ESP32 2. Tamu tidak perlu dikonfirmasi.
+- Satu `ack` mengonfirmasi darurat yang dirujuk **dan semua darurat sebelumnya** yang masih aktif.
+- Dashboard mengubah statusnya jadi Dikonfirmasi, kotak darurat hilang, dan waktu respons
+  (waktu terima `ack` − waktu terima event) tercatat.
+- Kirim hanya saat ada darurat aktif. Beri debounce sekitar 200 ms supaya satu tekanan tidak terkirim berkali-kali.
+- Contoh wiring: push button antara GPIO4 dan GND, `pinMode(4, INPUT_PULLUP)`, tertekan = `LOW`.
+- Nilai `action` lain yang diterima dashboard: `reply_1`, `reply_2` (cadangan untuk balasan tamu).
 
 ## Contoh kode (PubSubClient + ArduinoJson v7)
 

@@ -12,7 +12,9 @@ TOPIC_ROOT = "soundbridge"
 TOPIC_RE = re.compile(r"^soundbridge/([a-z0-9_-]{1,24})/(event|action|heartbeat|status|sensor|features)$")
 
 # Kelas keluaran Random Forest di ESP32 2 (= classes di model_metadata.json tim ML)
-MODEL_LABELS = ("ketukan_normal", "gedoran_darurat", "teriakan_alarm", "bel_panggilan", "background_noise")
+MODEL_LABELS = ("ketukan_normal", "gedoran_darurat", "teriakan_alarm", "bel_panggilan", "background_noise",
+                "suara_anjing", "suara_orang", "klakson_kendaraan")
+INFO_LABELS = ("suara_anjing", "suara_orang", "klakson_kendaraan")  # info suara sekitar: bukan tamu, bukan darurat
 # "tamu" juga diterima. Dashboard menampilkan ketukan_normal + bel_panggilan sebagai "Tamu".
 LABELS = MODEL_LABELS + ("tamu",)
 FEATURES_FLOAT = ("sound_rms", "sound_peak", "sound_std", "crest_factor", "duration_high")

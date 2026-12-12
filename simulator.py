@@ -7,17 +7,18 @@ import json
 import random
 from datetime import datetime, timedelta
 
-from protocol import MODEL_LABELS, topic
+from protocol import INFO_LABELS, MODEL_LABELS, topic
 
 DARURAT = {"teriakan_alarm", "gedoran_darurat"}
 TAMU = {"ketukan_normal", "bel_panggilan"}
 # background_noise tidak dikirim Node 1 (lihat pseudocode proposal), jadi bobotnya 0
-WEIGHTS = [0.48, 0.05, 0.05, 0.42, 0.0]  # urutan = MODEL_LABELS
+WEIGHTS = [0.36, 0.05, 0.05, 0.30, 0.0, 0.10, 0.08, 0.06]  # urutan = MODEL_LABELS
 
 
 # level suara tipikal (dBFS) per kelas, untuk bacaan sensor palsu
 SOUND_DBFS = {"ketukan_normal": -28, "gedoran_darurat": -13, "teriakan_alarm": -12, "bel_panggilan": -24,
-              "background_noise": -52, "tamu": -26}
+              "background_noise": -52, "tamu": -26,
+              "suara_anjing": -20, "suara_orang": -30, "klakson_kendaraan": -16}
 VIB_RAW = {0: (80, 450), 1: (1400, 2300), 2: (3100, 4000)}
 
 
@@ -81,7 +82,7 @@ class FakeNode1:
 
 def action_for(ev: dict) -> tuple[str, str, float] | None:
     """(topik, payload, jeda_detik) balasan/konfirmasi, atau None kalau tidak direspons."""
-    if ev["status"] == "filtered":
+    if ev["status"] == "filtered" or ev["label"] in INFO_LABELS:
         return None
     if ev["label"] in DARURAT:
         act, delay = "ack", random.uniform(3, 25)

@@ -3,7 +3,6 @@
 enableStaticServing = true   # menyajikan folder static/ (font lokal, jalan tanpa internet)
 
 [theme]
-base = "light"                                  # selalu terang, walau browser/HP memakai mode gelap
 font = "Manrope, sans-serif"                   # teks biasa
 headingFont = "'Plus Jakarta Sans', sans-serif" # judul / heading
 headingFontWeights = [800, 700, 700, 600, 600, 600]
@@ -17,3 +16,14 @@ weight = "200 800"
 family = "Plus Jakarta Sans"
 url = "app/static/PlusJakartaSans.ttf"
 weight = "200 800"
+
+# Dua tema: dashboard otomatis mengikuti mode terang/gelap perangkat (bisa diganti di menu Settings -> Theme)
+[theme.light]
+backgroundColor = "#ffffff"
+secondaryBackgroundColor = "#f0f2f6"
+textColor = "#1f2430"
+
+[theme.dark]
+backgroundColor = "#0f1218"
+secondaryBackgroundColor = "#1a1f2a"
+textColor = "#e8ebf2"

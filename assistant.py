@@ -17,7 +17,8 @@ import pandas as pd
 import model_info
 
 LABEL_ID = {"tamu": "Tamu", "gedoran_darurat": "Gedoran darurat", "teriakan_alarm": "Teriakan / alarm",
-            "background_noise": "Kebisingan latar"}
+            "background_noise": "Kebisingan latar", "suara_anjing": "Suara anjing", "suara_orang": "Suara orang",
+            "klakson_kendaraan": "Klakson kendaraan"}
 THRESHOLD = {"teriakan_alarm": 0.70, "gedoran_darurat": 0.70}  # lainnya 0.75 (tabel 7.1 proposal)
 DARURAT = {"teriakan_alarm", "gedoran_darurat"}
 # Model Gemini: dicoba berurutan. Bisa diganti lewat GEMINI_MODEL di secrets.toml / env.
@@ -41,8 +42,10 @@ Aturan wajib:
 6. Logika sistem: kelas "tamu" mencakup ketukan pintu dan bel/panggilan; tamu yang terdengar tanpa
    getaran pintu bisa disaring (status filtered) karena kemungkinan suara TV/HP; gedoran_darurat
    (biasanya getaran kuat 2 + audio keras) dan teriakan_alarm (teriakan atau alarm/sirene) adalah
-   kelas darurat; threshold keyakinan 75% untuk tamu dan 70% untuk darurat. Sistem hanya memakai
-   satu perangkat (Node Pintu).
+   kelas darurat; suara_anjing, suara_orang, dan klakson_kendaraan adalah info suara sekitar (bukan
+   tamu, bukan darurat, tanpa getar HP); threshold keyakinan 75% untuk tamu dan 70% untuk darurat.
+   Perangkat: ESP32 1 (sensor, mengirim fitur) dan ESP32 2 (Random Forest + OLED + push button untuk
+   konfirmasi darurat).
 7. Jangan menampilkan JSON mentah. Maksimal sekitar 150 kata kecuali diminta lebih."""
 
 

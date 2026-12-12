@@ -130,6 +130,10 @@ def _match(con, action_row_id, node_ref, ref, action, ts):
     resp = (pd.Timestamp(ts) - pd.Timestamp(ev[1])).total_seconds()
     con.execute("UPDATE events SET status=?, action=?, response_s=? WHERE id=?",
                 (ACK_STATUS[action], action, round(max(resp, 0), 1), ev[0]))
+    if action == "ack":  # satu tekanan tombol = semua darurat sebelumnya ikut dikonfirmasi
+        con.execute("UPDATE events SET status='acknowledged', action='ack',"
+                    " response_s=ROUND(MAX((julianday(?) - julianday(ts)) * 86400, 0), 1)"
+                    " WHERE status='escalating' AND id < ?", (ts, ev[0]))
     con.execute("UPDATE actions SET matched=1 WHERE id=?", (action_row_id,))
     return True
 
