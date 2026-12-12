@@ -21,8 +21,13 @@ def handle(con, topic: str, payload, source: str = "mqtt", rx_ts: str | None = N
         log.warning("DITOLAK %s: %s | %r", topic, e, payload[:120] if payload else payload)
         db.log_rejected(con, source, topic, payload, str(e), ts)
         return False
+    if data.get("label") in db.OLD_LABELS:  # ketukan_normal / bel_panggilan ditampilkan sebagai "tamu"
+        data["label"] = db.OLD_LABELS[data["label"]]
     try:
-        if kind == "event":
+        if kind == "features":
+            new = db.insert_features(con, node, data, ts)
+            log.debug("%s fitur %s%s", node, data["id"], "" if new else " (duplikat)")
+        elif kind == "event":
             new = db.insert_event(con, node, data, ts)
             log.info("%s %s %s %.0f%% getar=%s %s", node, data["id"], data["label"],
                      data["confidence"] * 100, data["vibration_level"],

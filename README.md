@@ -6,7 +6,7 @@ Jalankan perintah dari dalam folder ini, supaya `.streamlit/config.toml` (font) 
 
 ```bash
 pip install -r requirements.txt
-python -m pytest -q tests            # 36 tes validasi, penyimpanan & asisten
+python -m pytest -q tests            # 39 tes validasi, penyimpanan & asisten
 streamlit run app.py                 # masuk sebagai admin, mode "Simulasi" di sidebar
 ```
 
@@ -34,7 +34,7 @@ macOS: `brew install mosquitto`, Linux: `sudo apt install mosquitto`). Buka 3 te
 ```bash
 mosquitto -c mosquitto.conf -v                     # 1. broker
 python mqtt_receiver.py --host localhost           # 2. penerima -> soundbridge.db
-python fake_publisher.py --chaos                   # 3. pura-pura jadi Node Pintu
+python fake_publisher.py --chaos                   # 3. pura-pura jadi ESP32 1 dan ESP32 2
 streamlit run app.py                               # lalu (admin) pilih "MQTT / Serial (perangkat)"
 ```
 
@@ -46,7 +46,7 @@ tersambung ulang sendiri.
 
 1. Laptop dan ESP32 di Wi-Fi yang sama. Cari IP laptop (`ipconfig` / `ip a`).
 2. Jalankan `mosquitto -c mosquitto.conf -v`. Kalau ESP32 tidak bisa konek, izinkan port 1883 di firewall.
-3. Isi `WIFI_SSID`, `WIFI_PASS`, dan `MQTT_HOST` (IP laptop) di `firmware_contoh/*.ino`, lalu upload.
+3. Di firmware ESP32 1 dan ESP32 2, isi Wi-Fi dan `MQTT_HOST` (IP laptop). Format pesan: `MQTT_FORMAT.md`.
 4. `python mqtt_receiver.py --host localhost`, lalu `streamlit run app.py`.
 
 Tanpa Wi-Fi: `python serial_receiver.py --port COM5` (lihat MQTT_FORMAT.md, bagian Serial).
@@ -81,9 +81,8 @@ Ada tombol unduh CSV di tab Riwayat, atau lewat skrip: `python export_csv.py --s
 | `db.py` | Skema SQLite (events, actions, sensor, nodes, rejected) + ekspor CSV |
 | `mqtt_receiver.py` | Penerima MQTT (reconnect otomatis, subscribe ulang, tahan pesan rusak) |
 | `serial_receiver.py` | Penerima Serial USB (tahan kabel dicabut) |
-| `fake_publisher.py` | Node Pintu palsu untuk tes |
+| `fake_publisher.py` | ESP32 1 + ESP32 2 palsu untuk tes |
 | `simulator.py` | Pembuat pesan palsu sesuai format |
-| `firmware_contoh/` | Contoh sketch ESP32 Node Pintu (PubSubClient + ArduinoJson) |
 | `mosquitto.conf` | Konfigurasi broker untuk LAN |
 | `app.py` | Dashboard Streamlit |
 | `auth.py` | Login admin/user |

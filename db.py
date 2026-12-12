@@ -30,6 +30,17 @@ CREATE TABLE IF NOT EXISTS events (
 );
 CREATE INDEX IF NOT EXISTS idx_events_ts ON events(ts);
 
+CREATE TABLE IF NOT EXISTS features (   -- 8 fitur dari ESP32 1 tiap 1,5 dtk (bisa jadi data latih asli)
+    id              INTEGER PRIMARY KEY AUTOINCREMENT,
+    node            TEXT NOT NULL,
+    feat_id         TEXT NOT NULL,
+    ts              TEXT NOT NULL,
+    sound_rms REAL, sound_peak REAL, sound_std REAL, crest_factor REAL,
+    peak_count INTEGER, duration_high REAL, vib_active INTEGER, vib_pulse_count INTEGER,
+    UNIQUE (node, feat_id)
+);
+CREATE INDEX IF NOT EXISTS idx_features_ts ON features(ts);
+
 CREATE TABLE IF NOT EXISTS actions (
     id        INTEGER PRIMARY KEY AUTOINCREMENT,
     node      TEXT NOT NULL,
@@ -171,6 +182,23 @@ SENSOR_KEEP_HOURS = 24
 _sensor_count = 0
 
 
+FEATURE_COLS = ("sound_rms", "sound_peak", "sound_std", "crest_factor", "peak_count", "duration_high",
+                "vib_active", "vib_pulse_count")
+
+
+def insert_features(con, node: str, f: dict, ts: str) -> bool:
+    cur = con.execute(f"INSERT OR IGNORE INTO features (node, feat_id, ts, {', '.join(FEATURE_COLS)})"
+                      f" VALUES (?,?,?{',?' * len(FEATURE_COLS)})",
+                      (node, f["id"], ts, *[f[k] for k in FEATURE_COLS]))
+    _touch_node(con, node, ts)
+    con.commit()
+    return cur.rowcount == 1
+
+
+def load_features(con, limit=500) -> pd.DataFrame:
+    return _read(con, f"SELECT * FROM features ORDER BY id DESC LIMIT {int(limit)}")
+
+
 def insert_sensor(con, node: str, s: dict, ts: str):
     global _sensor_count
     con.execute("INSERT INTO sensor (node, ts, sound_dbfs, vibration_raw, vibration_level, label, confidence)"
@@ -233,13 +261,13 @@ def load_rejected(con, limit=50) -> pd.DataFrame:
 
 
 def export_csv(con, out_dir: Path | str, since: str | None = None) -> list[Path]:
-    """Tulis events.csv, actions.csv, nodes.csv, rejected.csv ke out_dir."""
+    """Tulis events.csv, actions.csv, sensor.csv, features.csv, llm_log.csv, rejected.csv, nodes.csv ke out_dir."""
     out_dir = Path(out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
     where = " WHERE ts >= ?" if since else ""
     args = (since,) if since else ()
     files = []
-    for table in ("events", "actions", "sensor", "llm_log", "rejected"):
+    for table in ("events", "actions", "sensor", "features", "llm_log", "rejected"):
         p = out_dir / f"{table}.csv"
         pd.read_sql(f"SELECT * FROM {table}{where} ORDER BY id", con, params=args).to_csv(p, index=False)
         files.append(p)

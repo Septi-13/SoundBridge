@@ -1,4 +1,4 @@
-"""Kontrak pesan SoundBridge Home+ (versi 1). Lihat MQTT_FORMAT.md.
+"""Kontrak pesan SoundBridge Home+ (protokol v1, arsitektur 6.0: 2 ESP32). Lihat MQTT_FORMAT.md.
 
 Satu-satunya tempat aturan validasi. Dipakai penerima MQTT, penerima Serial,
 simulator, dan tes, jadi semuanya pasti memakai format yang sama.
@@ -9,9 +9,14 @@ from datetime import datetime
 
 PROTOCOL_VERSION = 1
 TOPIC_ROOT = "soundbridge"
-TOPIC_RE = re.compile(r"^soundbridge/([a-z0-9_-]{1,24})/(event|action|heartbeat|status|sensor)$")
+TOPIC_RE = re.compile(r"^soundbridge/([a-z0-9_-]{1,24})/(event|action|heartbeat|status|sensor|features)$")
 
-LABELS = ("tamu", "gedoran_darurat", "teriakan_alarm", "background_noise")  # ketukan + bel digabung jadi "tamu" (keputusan tim 2026-12-12)
+# Kelas keluaran Random Forest di ESP32 2 (= classes di model_metadata.json tim ML)
+MODEL_LABELS = ("ketukan_normal", "gedoran_darurat", "teriakan_alarm", "bel_panggilan", "background_noise")
+# "tamu" juga diterima. Dashboard menampilkan ketukan_normal + bel_panggilan sebagai "Tamu".
+LABELS = MODEL_LABELS + ("tamu",)
+FEATURES_FLOAT = ("sound_rms", "sound_peak", "sound_std", "crest_factor", "duration_high")
+FEATURES_INT = {"peak_count": (0, 100000), "vib_active": (0, 1), "vib_pulse_count": (0, 100000)}
 EVENT_STATUS = ("notified", "filtered", "escalating")
 ACTIONS = ("reply_1", "reply_2", "ack")
 MAX_PAYLOAD = 512  # byte; samakan dengan mqtt.setBufferSize() di ESP32
@@ -89,8 +94,18 @@ def parse(topic: str, payload: bytes | str) -> tuple[str, str, dict]:
             "vibration_level": _int(d, "vibration_level", 0, 2, required=True),
             "status": _str(d, "status", EVENT_STATUS),
             "latency_ms": _int(d, "latency_ms", 0, 60000),
+            "src": _str(d, "src", required=False),
             "ts_device": _ts(d),
         }
+    elif kind == "features":
+        out = {"id": _str(d, "id")}
+        for k in FEATURES_FLOAT:
+            x = d.get(k)
+            if isinstance(x, bool) or not isinstance(x, (int, float)) or not 0 <= x < 1e9:
+                raise InvalidMessage(f"'{k}' harus angka >= 0")
+            out[k] = float(x)
+        for k, (lo, hi) in FEATURES_INT.items():
+            out[k] = _int(d, k, lo, hi, required=True)
     elif kind == "action":
         out = {"ref": _str(d, "ref"), "action": _str(d, "action", ACTIONS), "ts_device": _ts(d)}
     elif kind == "heartbeat":

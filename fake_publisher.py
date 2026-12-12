@@ -1,4 +1,4 @@
-"""Pengganti Node Pintu (node1) untuk tes tanpa hardware.
+"""Pengganti ESP32 1 (node1, sensor) dan ESP32 2 (node2, output) untuk tes tanpa hardware.
 
     python fake_publisher.py                       # kirim ke broker localhost, 1 kejadian / 3 dtk
     python fake_publisher.py --host 192.168.1.10 --interval 1 --count 50
@@ -6,7 +6,7 @@
     python fake_publisher.py --serial | python serial_receiver.py --stdin   # jalur Serial
 
 Perilaku yang ditiru: status online (retained) + LWT offline, heartbeat tiap 10 dtk,
-bacaan sensor tiap 1 dtk, kejadian suara, dan tombol balas/konfirmasi.
+sensor tiap 1 dtk + fitur tiap 1,5 dtk dari node1, hasil klasifikasi (event) dari node2.
 """
 import argparse
 import json
@@ -18,11 +18,12 @@ import time
 import simulator as sim
 
 BAD = [  # (topik, payload) yang harus DITOLAK penerima
-    ("soundbridge/node1/event", '{"v":1,"id":"x-1","label":"kucing","confidence":0.9,"vibration_level":0,"status":"notified"}'),
-    ("soundbridge/node1/event", '{"v":1,"id":"x-2","label":"tamu","confidence":1.7,"vibration_level":0,"status":"notified"}'),
-    ("soundbridge/node1/event", '{"v":1,"id":"x-3","label":"tamu","confidence":0.8}'),
-    ("soundbridge/node1/event", "{bukan json"),
-    ("soundbridge/node1/action", '{"v":1,"ref":"x-9","action":"reply_9"}'),
+    ("soundbridge/node2/event", '{"v":1,"id":"x-1","label":"kucing","confidence":0.9,"vibration_level":0,"status":"notified"}'),
+    ("soundbridge/node2/event", '{"v":1,"id":"x-2","label":"bel_panggilan","confidence":1.7,"vibration_level":0,"status":"notified"}'),
+    ("soundbridge/node2/event", '{"v":1,"id":"x-3","label":"bel_panggilan","confidence":0.8}'),
+    ("soundbridge/node2/event", "{bukan json"),
+    ("soundbridge/node1/features", '{"v":1,"id":"f-1","sound_rms":-3}'),
+    ("soundbridge/node2/action", '{"v":1,"ref":"x-9","action":"reply_9"}'),
     ("soundbridge/node1/eventz", '{"v":1}'),
 ]
 
@@ -46,7 +47,7 @@ def main(argv=None):
     else:
         import paho.mqtt.client as mqtt
         clients = {}
-        for node in ("node1",):  # satu perangkat: Node Pintu
+        for node in ("node1", "node2"):  # dua koneksi terpisah, seperti dua ESP32
             c = mqtt.Client(mqtt.CallbackAPIVersion.VERSION2, client_id=f"fake-{node}")
             c.will_set(*sim.status(node, False), qos=1, retain=True)
             c.connect(a.host, a.port, keepalive=15)
@@ -56,10 +57,10 @@ def main(argv=None):
         def send(t, payload, retain=False):
             node = t.split("/")[1]
             clients.get(node, clients["node1"]).publish(t, payload, qos=1, retain=retain).wait_for_publish(5)
-            if not t.endswith("/sensor"):
+            if not t.endswith(("/sensor", "/features")):
                 print(">>", t, payload, flush=True)
 
-    for node in ("node1",):
+    for node in ("node1", "node2"):
         send(*sim.status(node, True), retain=True)
         send(*sim.heartbeat(node))
 
@@ -67,7 +68,7 @@ def main(argv=None):
 
     def heartbeats():
         while not stop.wait(10):
-            for node in ("node1",):
+            for node in ("node1", "node2"):
                 send(*sim.heartbeat(node))
     threading.Thread(target=heartbeats, daemon=True).start()
 
@@ -77,6 +78,11 @@ def main(argv=None):
         while not stop.wait(1):
             send(*n1.sensor())
     threading.Thread(target=sensors, daemon=True).start()
+
+    def features():  # 8 fitur tiap 1,5 dtk dari ESP32 1
+        while not stop.wait(1.5):
+            send(*n1.features())
+    threading.Thread(target=features, daemon=True).start()
     try:
         while a.count == 0 or i < a.count:
             t, payload, ev = n1.event()

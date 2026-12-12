@@ -1,138 +1,218 @@
-# Format pesan SoundBridge Home+ (protokol v1)
+# Kontrak MQTT SoundBridge Home+ (protokol v1, arsitektur 6.0)
 
-Dokumen ini kontrak antara firmware ESP32 (Node Pintu, satu-satunya node) dan dashboard. Kalau ada yang mau
-diubah, ubah di sini dulu, lalu di `protocol.py` (validator) dan di firmware.
+Kontrak antara **ESP32 1 (Sensor Node)**, **ESP32 2 (Output Node)**, dan **dashboard** di laptop.
+Kalau ada yang mau diubah, ubah di dokumen ini dulu, lalu di `protocol.py` (validator dashboard)
+dan di firmware.
 
-- Broker: Mosquitto di laptop, jaringan lokal, port 1883, tanpa internet.
-- Semua payload berupa JSON UTF-8, maksimal 512 byte. Set `mqtt.setBufferSize(512)` di ESP32.
-- Kirim dengan QoS 1 kalau bisa. PubSubClient hanya bisa publish QoS 0, dan itu tidak masalah
-  karena penerima tetap aman dari pesan dobel.
-- Isinya hanya metadata. Audio tidak pernah dikirim.
-- Nama node diambil dari topik. Sistem memakai satu node saja, yaitu Node Pintu dengan nama `node1`.
+**Diperbarui 2026-12-12** mengikuti diagram 6.0: ESP32 1 mengirim fitur, ESP32 2 menjalankan
+Random Forest dan mengirim hasilnya (`node2/event`).
+
+## Aturan umum
+
+- Broker: Mosquitto di laptop, port 1883, Wi-Fi lokal, tanpa internet.
+- Payload JSON UTF-8, **maksimal 512 byte** (`mqtt.setBufferSize(512)` di kedua ESP32).
+- QoS 0 (PubSubClient) boleh. Pesan dobel aman karena dashboard membuang `id` yang sama.
+- Isinya hanya angka dan hasil klasifikasi. **Audio tidak pernah dikirim.**
+- Nama node diambil dari topik: `node1` = ESP32 1 (Sensor), `node2` = ESP32 2 (Output).
+- Field `v` = versi protokol, sekarang `1`. Disarankan selalu dikirim.
+- Field `ts` (waktu ESP32, ISO-8601) opsional, hanya kalau jam sudah sinkron NTP. Dashboard
+  selalu mencatat waktu terima sendiri.
 
 ## Ringkasan topik
 
-| Topik | Pengirim | Isi | Retained |
-|---|---|---|---|
-| `soundbridge/node1/event` | Node Pintu | Kejadian suara hasil inference + sensor fusion | tidak |
-| `soundbridge/<pengirim>/action` | Node Pintu atau pengirim lain | Balasan 1/2 atau konfirmasi darurat (opsional) | tidak |
-| `soundbridge/node1/sensor` | Node Pintu | Bacaan sensor mentah + prediksi jendela saat ini, tiap 1 detik | tidak |
-| `soundbridge/<node>/heartbeat` | semua node | Tanda hidup, tiap 10 detik | tidak |
-| `soundbridge/<node>/status` | semua node + broker (LWT) | `{"online":true}` saat konek, `{"online":false}` otomatis dari broker saat node mati | **ya** |
+| Topik | Pengirim | Penerima | Interval | Retained |
+|---|---|---|---|---|
+| `soundbridge/node1/features` | ESP32 1 | **ESP32 2**, dashboard | 1,5 dtk | tidak |
+| `soundbridge/node1/sensor` | ESP32 1 | dashboard | 1 dtk | tidak |
+| `soundbridge/node2/event` | ESP32 2 | dashboard | saat ada kejadian | tidak |
+| `soundbridge/node1/heartbeat`, `soundbridge/node2/heartbeat` | masing-masing | dashboard | 10 dtk | tidak |
+| `soundbridge/node1/status`, `soundbridge/node2/status` | masing-masing + broker (LWT) | dashboard | saat konek/putus | **ya** |
+| `soundbridge/<pengirim>/action` | *cadangan* (Quick Reply) | ESP32 2, dashboard | saat tombol ditekan | tidak |
 
-Node Pintu subscribe ke `soundbridge/+/action` (untuk memutar DFPlayer). Dashboard subscribe ke `soundbridge/#`.
+Subscribe:
+- ESP32 2: `soundbridge/node1/features` (dan `soundbridge/+/action` kalau Quick Reply dipakai).
+- Dashboard: `soundbridge/#`.
 
-## 1. `soundbridge/node1/event`
+```
+ESP32 1 ──features (1,5 dtk)──▶ broker ──▶ ESP32 2 ──Random Forest + fusion──▶ OLED
+   │                                                  │
+   ├─sensor (1 dtk)──▶ broker ──▶ dashboard ◀──────────┘ node2/event
+   └─heartbeat/status                     ◀── heartbeat/status ESP32 2
+```
+
+## 1. `soundbridge/node1/features` (ESP32 1 → ESP32 2)
+
+Delapan fitur dari jendela audio 1,5 detik (24.000 sampel @16 kHz) dan sensor getar.
 
 ```json
-{"v":1,"id":"3fa2c1d0-12","label":"tamu","confidence":0.91,"vibration_level":1,"status":"notified","latency_ms":180}
+{"v":1,"id":"3fa2c1d0-f128","sound_rms":0.2134,"sound_peak":0.7412,"sound_std":0.2011,"crest_factor":3.473,"peak_count":6,"duration_high":0.42,"vib_active":1,"vib_pulse_count":3}
 ```
 
 | Field | Tipe | Wajib | Aturan |
 |---|---|---|---|
-| `v` | int | disarankan | Versi protokol, sekarang `1` |
-| `id` | teks ≤40 | **ya** | Unik per kejadian. Format: `<bootId hex 8 digit>-<nomor urut>`. `bootId = esp_random()` saat boot supaya id tidak bentrok setelah ESP32 restart. |
-| `label` | teks | **ya** | Salah satu dari `tamu`, `gedoran_darurat`, `teriakan_alarm`, `background_noise`. **Berubah 2026-12-12:** `ketukan_normal` dan `bel_panggilan` digabung menjadi `tamu`. Model dari tim ML perlu memakai kelas yang sama. |
-| `confidence` | angka 0..1 | **ya** | Skor model untuk `label` (bukan persen) |
-| `vibration_level` | int 0..2 | **ya** | SW-420: 0 tidak ada, 1 ringan, 2 kuat |
-| `status` | teks | **ya** | `notified` = diteruskan ke pengguna; `filtered` = suara tamu tanpa getar pintu yang dianggap suara TV/HP, tidak mengganggu pengguna; `escalating` = darurat, menunggu konfirmasi |
-| `latency_ms` | int | tidak | Waktu dari mulai rekam sampai publish. Dipakai untuk tabel uji latensi. |
-| `ts` | teks ISO-8601 | tidak | Hanya kalau jam ESP32 sudah sinkron NTP, mis. `2026-12-11T15:42:07+07:00`. Kalau tidak, jangan dikirim. Dashboard selalu mencatat waktu terima sendiri. |
+| `id` | teks ≤40 | **ya** | Unik per jendela: `<bootId hex 8 digit>-f<nomor urut>`. `bootId = esp_random()` saat boot. |
+| `sound_rms` | angka ≥0 | **ya** | |
+| `sound_peak` | angka ≥0 | **ya** | |
+| `sound_std` | angka ≥0 | **ya** | |
+| `crest_factor` | angka ≥0 | **ya** | `sound_peak / sound_rms` |
+| `peak_count` | int ≥0 | **ya** | |
+| `duration_high` | angka ≥0 | **ya** | |
+| `vib_active` | int 0/1 | **ya** | SW-420 DO aktif di jendela ini |
+| `vib_pulse_count` | int ≥0 | **ya** | Jumlah pulsa DO di jendela ini |
 
-Aturan dari proposal (bagian 7):
-- `background_noise` **tidak perlu dikirim**.
-- Suara tamu tanpa getar yang dianggap suara TV/HP **tetap dikirim** dengan `status:"filtered"`, supaya dashboard bisa menghitung
-  alarm palsu yang berhasil disaring (Skenario Uji 1).
-- `gedoran_darurat` dan `teriakan_alarm` adalah kelas darurat: dikirim dengan `status:"escalating"` (threshold 70%).
+**Penting untuk tim ML dan firmware:** cara hitung dan **satuan** tiap fitur harus sama persis
+dengan kolom di dataset yang dipakai melatih Random Forest (urutan `feature_columns` di
+`model_metadata.json`). Misalnya kalau di dataset `sound_rms` dinormalisasi 0..1 (dibagi 32768),
+di ESP32 juga harus begitu. Kalau beda, model akan salah tebak walau akurasinya bagus di laptop.
 
-## 2. `soundbridge/<pengirim>/action` (opsional)
+Dashboard menyimpan fitur ini (tabel `features`, bisa diekspor CSV). Data ini bisa dipakai
+sebagai **dataset asli** untuk melatih ulang model.
+
+## 2. `soundbridge/node1/sensor` (ESP32 1 → dashboard)
+
+Untuk grafik sensor waktu nyata di dashboard (syarat guideline).
 
 ```json
-{"v":1,"ref":"3fa2c1d0-12","action":"reply_2"}
+{"v":1,"sound_dbfs":-42.5,"vibration_level":0}
 ```
 
 | Field | Wajib | Aturan |
 |---|---|---|
-| `ref` | **ya** | `id` kejadian yang dijawab (salin dari pesan event). |
-| `action` | **ya** | `reply_1` (DFPlayer: "Sebentar, saya keluar"), `reply_2` ("Taruh paket di teras"), `ack` (hentikan eskalasi) |
-| `ts`, `v` | tidak | Sama seperti di event |
+| `sound_dbfs` | **ya** | Level suara 1 detik terakhir, `20*log10(RMS/32768)`, rentang -120..0 |
+| `vibration_level` | **ya** | 0 = tidak ada getar, 1 = ada getar (SW-420 DO). Nilai 2 (getar kuat) boleh kalau dihitung dari `vib_pulse_count`. |
+| `vibration_raw` | tidak | Nilai ADC 0..4095, hanya kalau memakai pin AO |
+| `label`, `confidence` | tidak | Biasanya tidak ada di ESP32 1 (ESP32 1 tidak menjalankan model) |
 
-Dashboard menghitung **waktu respons** = waktu terima action − waktu terima event.
+## 3. `soundbridge/node2/event` (ESP32 2 → dashboard)
 
-## 3. `soundbridge/node1/sensor` — data sensor real-time
-
-Guideline SIC mewajibkan dashboard **menampilkan data sensor real-time**, bukan hanya kejadian yang
-sudah diklasifikasi. Node Pintu mengirim bacaan ini tiap 1 detik, termasuk saat hasilnya `background_noise`.
+Hasil Random Forest + sensor fusion. Dikirim saat ada kejadian (tidak perlu untuk `background_noise`).
 
 ```json
-{"v":1,"sound_dbfs":-42.5,"vibration_raw":310,"vibration_level":0,"label":"background_noise","confidence":0.91}
+{"v":1,"id":"9b01e2aa-57","src":"3fa2c1d0-f128","label":"bel_panggilan","confidence":0.91,"vibration_level":0,"status":"notified","latency_ms":180}
 ```
 
-| Field | Wajib | Aturan |
-|---|---|---|
-| `sound_dbfs` | **ya** | Level suara jendela terakhir dari INMP441, `20*log10(RMS/32768)`, rentang -120..0 |
-| `vibration_level` | **ya** | 0/1/2, sama seperti di event |
-| `vibration_raw` | tidak | Nilai ADC SW-420 (pin AO → GPIO35), 0..4095 |
-| `label`, `confidence` | tidak | Prediksi model untuk jendela 1,5 detik terakhir (boleh `background_noise`) |
+| Field | Tipe | Wajib | Aturan |
+|---|---|---|---|
+| `id` | teks ≤40 | **ya** | Unik per kejadian: `<bootId ESP32 2>-<nomor urut>` |
+| `label` | teks | **ya** | `ketukan_normal`, `gedoran_darurat`, `teriakan_alarm`, `bel_panggilan`, `background_noise` (sama dengan `classes` model). `tamu` juga diterima. |
+| `confidence` | angka 0..1 | **ya** | Probabilitas kelas pemenang dari Random Forest (bukan persen) |
+| `vibration_level` | int 0..2 | **ya** | Dari `vib_active` / `vib_pulse_count` jendela yang diklasifikasi |
+| `status` | teks | **ya** | `notified` = diteruskan ke pengguna; `filtered` = ketukan tanpa getar (kemungkinan suara TV/HP), tidak mengganggu pengguna; `escalating` = darurat |
+| `src` | teks | disarankan | `id` pesan `features` yang diklasifikasi, supaya kejadian bisa dilacak ke fiturnya |
+| `latency_ms` | int | tidak | Dari jendela selesai direkam sampai event dikirim |
 
-Ini **bukan** audio. Isinya cuma satu angka level suara per detik, jadi tetap sesuai prinsip privasi
-di proposal. Dashboard menyimpan data ini selama 24 jam terakhir saja.
+Aturan fusion (dari proposal):
+- `ketukan_normal` dianggap tamu asli kalau ada getar (`vibration_level ≥ 1`). Tanpa getar
+  **tetap dikirim** dengan `status:"filtered"`, supaya dashboard bisa menghitung alarm palsu yang tersaring.
+- `bel_panggilan` tidak wajib disertai getar.
+- `gedoran_darurat` dan `teriakan_alarm` = darurat, `status:"escalating"`, ambang keyakinan 70%.
+  Kelas lain ambang 75%.
+- Dashboard menampilkan `ketukan_normal` dan `bel_panggilan` sebagai **"Tamu"**.
 
-## 4. `soundbridge/<node>/heartbeat`
+## 4. `soundbridge/<node>/heartbeat` (kedua ESP32)
 
 ```json
 {"v":1,"rssi":-58,"uptime_s":3600,"free_heap":182000,"ip":"192.168.1.21"}
 ```
 
-Semua field opsional. Kirim tiap 10 detik. Dashboard menganggap node offline kalau tidak ada
-pesan selama 30 detik, atau kalau broker mengirim LWT `{"online":false}`.
+Semua field opsional. Kirim tiap 10 detik. Dashboard menganggap node terputus kalau tidak ada
+pesan apa pun selama 30 detik, atau kalau broker mengirim LWT `{"online":false}`.
 
-## 5. `soundbridge/<node>/status` (LWT)
+## 5. `soundbridge/<node>/status` (kedua ESP32, LWT)
 
 Saat `mqtt.connect(...)`, daftarkan *last will*: topik `soundbridge/<node>/status`, payload
-`{"online":false}`, retained, QoS 1. Begitu konek, publish `{"online":true}` retained.
-Contohnya ada di `firmware_contoh/`.
+`{"online":false}`, retained. Begitu tersambung, publish `{"online":true}` retained.
 
-## Jalur cadangan: Serial USB (tanpa Wi-Fi/MQTT)
+## 6. `soundbridge/<pengirim>/action` (cadangan untuk Quick Reply)
 
-ESP32 menulis pesan yang **sama persis**, satu pesan per baris, dengan topik di depan:
+Belum dipakai di diagram 6.0. Disiapkan kalau nanti ada tombol balasan (di dashboard atau ESP32).
+
+```json
+{"v":1,"ref":"9b01e2aa-57","action":"reply_1"}
+```
+
+`ref` = `id` kejadian yang dijawab. `action`: `reply_1` ("Sebentar, saya keluar"), `reply_2`
+("Taruh paket di teras"), `ack` (konfirmasi darurat). Dashboard menghitung waktu respons dari sini.
+Tanpa topik ini, kolom Aksi dan grafik waktu respons di dashboard kosong.
+
+## Contoh kode (PubSubClient + ArduinoJson v7)
+
+Koneksi dengan LWT, dipakai di kedua ESP32 (ganti `NODE_ID`):
+
+```cpp
+#define NODE_ID "node1"   // ESP32 2: "node2"
+const char* T_STATUS = "soundbridge/" NODE_ID "/status";
+mqtt.setBufferSize(512);
+if (mqtt.connect("soundbridge-" NODE_ID, nullptr, nullptr, T_STATUS, 1, true, "{\"online\":false}")) {
+  mqtt.publish(T_STATUS, "{\"online\":true}", true);
+  // ESP32 2: mqtt.subscribe("soundbridge/node1/features");
+}
+```
+
+ESP32 1, kirim fitur:
+
+```cpp
+void publishFeatures(float rms, float peak, float stdv, int peakCount, float durHigh, int vibActive, int vibPulses) {
+  JsonDocument d;
+  char id[24]; snprintf(id, sizeof id, "%08lx-f%lu", (unsigned long)bootId, (unsigned long)++featSeq);
+  d["v"] = 1; d["id"] = id;
+  d["sound_rms"] = rms; d["sound_peak"] = peak; d["sound_std"] = stdv;
+  d["crest_factor"] = rms > 0 ? peak / rms : 0;
+  d["peak_count"] = peakCount; d["duration_high"] = durHigh;
+  d["vib_active"] = vibActive; d["vib_pulse_count"] = vibPulses;
+  char buf[512]; size_t n = serializeJson(d, buf);
+  mqtt.publish("soundbridge/node1/features", (uint8_t*)buf, n);
+}
+```
+
+ESP32 2, kirim hasil klasifikasi:
+
+```cpp
+void publishEvent(const char* label, float conf, int vib, const char* status, const char* srcId, uint32_t latencyMs) {
+  JsonDocument d;
+  char id[24]; snprintf(id, sizeof id, "%08lx-%lu", (unsigned long)bootId, (unsigned long)++eventSeq);
+  d["v"] = 1; d["id"] = id; d["src"] = srcId;
+  d["label"] = label; d["confidence"] = conf; d["vibration_level"] = vib;
+  d["status"] = status; d["latency_ms"] = latencyMs;
+  char buf[512]; size_t n = serializeJson(d, buf);
+  mqtt.publish("soundbridge/node2/event", (uint8_t*)buf, n);
+}
+```
+
+Heartbeat (kedua ESP32, tiap 10 dtk): `{"v":1,"rssi":WiFi.RSSI(),"uptime_s":millis()/1000,"free_heap":ESP.getFreeHeap()}`
+ke `soundbridge/<node>/heartbeat`.
+
+## Mengetes tanpa ESP32
+
+```bash
+mosquitto -c mosquitto.conf -v
+python mqtt_receiver.py --host localhost
+python fake_publisher.py --chaos      # pura-pura jadi ESP32 1 dan ESP32 2
+```
+
+Lihat isi pesan yang lewat: `mosquitto_sub -h <ip-laptop> -t "soundbridge/#" -v`.
+Kirim satu pesan uji: `mosquitto_pub -h <ip-laptop> -t soundbridge/node2/event -m "{\"v\":1,\"id\":\"t-1\",\"label\":\"bel_panggilan\",\"confidence\":0.9,\"vibration_level\":0,\"status\":\"notified\"}"`
+
+## Jalur cadangan: Serial USB
+
+ESP32 menulis pesan yang sama, satu per baris, dengan topik di depan, lalu laptop menjalankan
+`python serial_receiver.py --port COM5`:
 
 ```
-soundbridge/node1/event {"v":1,"id":"3fa2c1d0-12","label":"tamu","confidence":0.91,"vibration_level":0,"status":"notified"}
+soundbridge/node2/event {"v":1,"id":"9b01e2aa-57","label":"bel_panggilan","confidence":0.91,"vibration_level":0,"status":"notified"}
 ```
 
-Baris yang tidak diawali `soundbridge/` dianggap print debug dan diabaikan. Laptop menjalankan
-`python serial_receiver.py --port COM5`.
+Baris yang tidak diawali `soundbridge/` dianggap print debug dan diabaikan.
 
 ## Pesan yang ditolak
 
-Pesan yang melanggar aturan di atas tidak membuat penerima crash. Pesan itu dicatat di tabel
-`rejected` beserta alasannya, dan tampil di sidebar dashboard ("Pesan ditolak"). Jadi saat
-integrasi, kalau ada yang tidak muncul di dashboard, cek di situ dulu.
+Pesan yang melanggar aturan di atas tidak membuat penerima berhenti. Pesan itu dicatat beserta
+alasannya dan tampil di sidebar dashboard admin ("Pesan ditolak"). Saat integrasi, kalau ada yang
+tidak muncul di dashboard, cek di situ dulu.
 
-## Contoh kode ESP32
+## Format `model_metadata.json` (tim ML → tab Metrik Model)
 
-`firmware_contoh/node1_pintu_mqtt/` memakai PubSubClient +
-ArduinoJson v7. Fungsi yang perlu dipanggil dari kode inference cuma satu:
-
-```cpp
-publishEvent("tamu", 0.87, vibLevel, "notified", latencyMs);
-```
-
-Keduanya sudah dicek compile untuk ESP32 Dev Module (core esp32 2.0.9, ArduinoJson 7.2.1,
-PubSubClient 2.8), tapi belum dijalankan di board asli. Dengan `DEMO_MODE 1`, Node Pintu mengirim
-kejadian palsu tiap 15 detik, jadi koneksi ke dashboard bisa dites dengan ESP32 polos.
-
-## Format `model_metadata.json` (dari tim ML untuk tab Metrik Model)
-
-Dashboard memakai file `model_metadata.json` dari notebook tim ML apa adanya:
 `best_model`, `dataset_source`, `total_samples`, `feature_columns`, `classes`, dan `all_models`
-(daftar `{model, train_acc, test_acc, macro_f1, overfit_gap}`). Kalau `dataset_source` mengandung
-kata `dummy`, dashboard menandai modelnya sebagai hasil dataset dummy.
-
-Opsional per model di `all_models` (kalau ada, bagian ini otomatis muncul di dashboard):
-`precision`, `recall` (macro), `per_class` (`{kelas: {precision, recall, f1}}`), dan
-`confusion_matrix` (5×5, urutan = `classes`, baris = label sebenarnya, kolom = prediksi).
-
-`classes` harus sama persis dengan nilai `label` di topik event/sensor di atas. File `.pkl`
-model tidak dibaca dashboard karena inferensi berjalan di ESP32.
+(daftar `{model, train_acc, test_acc, macro_f1, overfit_gap}`). Opsional per model: `precision`,
+`recall`, `per_class` (`{kelas: {precision, recall, f1}}`), `confusion_matrix` (urutan = `classes`).
+`classes` harus sama dengan nilai `label` di `node2/event`. File `.pkl` tidak dibaca dashboard.

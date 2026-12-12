@@ -7,22 +7,26 @@ import json
 import random
 from datetime import datetime, timedelta
 
-from protocol import LABELS, topic
+from protocol import MODEL_LABELS, topic
 
 DARURAT = {"teriakan_alarm", "gedoran_darurat"}
+TAMU = {"ketukan_normal", "bel_panggilan"}
 # background_noise tidak dikirim Node 1 (lihat pseudocode proposal), jadi bobotnya 0
-WEIGHTS = [0.90, 0.05, 0.05, 0.0]  # urutan = LABELS
+WEIGHTS = [0.48, 0.05, 0.05, 0.42, 0.0]  # urutan = MODEL_LABELS
 
 
 # level suara tipikal (dBFS) per kelas, untuk bacaan sensor palsu
-SOUND_DBFS = {"tamu": -26, "gedoran_darurat": -13, "teriakan_alarm": -12, "background_noise": -52}
+SOUND_DBFS = {"ketukan_normal": -28, "gedoran_darurat": -13, "teriakan_alarm": -12, "bel_panggilan": -24,
+              "background_noise": -52, "tamu": -26}
 VIB_RAW = {0: (80, 450), 1: (1400, 2300), 2: (3100, 4000)}
 
 
 class FakeNode1:
+    """ESP32 1 (sensor + fitur) dan ESP32 2 (Random Forest -> event) sekaligus."""
     def __init__(self):
         self.boot = f"{random.getrandbits(32):08x}"  # = esp_random() saat boot
         self.seq = 0
+        self.fseq = 0
         self.active = None  # (label, vib, confidence, berlaku_sampai) untuk bacaan sensor
 
     def sensor(self, now: datetime | None = None) -> tuple[str, str]:
@@ -38,24 +42,41 @@ class FakeNode1:
              "vibration_level": vib, "label": label, "confidence": conf}
         return topic("node1", "sensor"), json.dumps(d)
 
+    def features(self, now: datetime | None = None) -> tuple[str, str]:
+        """8 fitur jendela 1,5 dtk dari ESP32 1 (angka contoh, skala mengikuti dataset tim ML)."""
+        now = now or datetime.now()
+        self.fseq += 1
+        loud = bool(self.active and now <= self.active[3])
+        vib = self.active[1] if loud else 0
+        rms = random.uniform(0.08, 0.35) if loud else random.uniform(0.005, 0.03)
+        peak = min(rms * random.uniform(2.5, 4.5), 1.0)
+        d = {"v": 1, "id": f"{self.boot}-f{self.fseq}", "sound_rms": round(rms, 4), "sound_peak": round(peak, 4),
+             "sound_std": round(rms * random.uniform(0.8, 1.1), 4), "crest_factor": round(peak / rms, 3),
+             "peak_count": random.randint(2, 12) if loud else random.randint(0, 2),
+             "duration_high": round(random.uniform(0.1, 1.2), 3) if loud else 0.0,
+             "vib_active": 1 if vib else 0, "vib_pulse_count": random.randint(1, 6) * vib}
+        return topic("node1", "features"), json.dumps(d)
+
     def event(self, ts: datetime | None = None, label: str | None = None) -> tuple[str, str, dict]:
         self.seq += 1
-        label = label or random.choices(LABELS, WEIGHTS)[0]
-        if label == "tamu":
-            vib = random.choices([1, 0], [0.6, 0.4])[0]  # bel tidak menggetarkan pintu
+        label = label or random.choices(MODEL_LABELS, WEIGHTS)[0]
+        if label == "ketukan_normal":
+            vib = random.choices([1, 0], [0.8, 0.2])[0]  # 0 = suara ketukan dari TV/HP
         elif label == "gedoran_darurat":
             vib = random.choices([2, 1], [0.85, 0.15])[0]  # gedoran hampir selalu terasa kuat di pintu
         else:
             vib = 0
-        status = ("filtered" if label == "tamu" and vib == 0 and random.random() < 0.35  # suara TV/HP
+        status = ("filtered" if label == "ketukan_normal" and vib == 0
                   else "escalating" if label in DARURAT else "notified")
         d = {"v": 1, "id": f"{self.boot}-{self.seq}", "label": label,
              "confidence": round(random.uniform(0.72, 0.99), 2), "vibration_level": vib,
              "status": status, "latency_ms": random.randint(90, 420)}
+        if self.fseq:
+            d["src"] = f"{self.boot}-f{self.fseq}"  # jendela fitur yang diklasifikasi
         if ts:
             d["ts"] = ts.isoformat(timespec="seconds")
         self.active = (label, vib, d["confidence"], (ts or datetime.now()) + timedelta(seconds=3))
-        return topic("node1", "event"), json.dumps(d), d
+        return topic("node2", "event"), json.dumps(d), d
 
 
 def action_for(ev: dict) -> tuple[str, str, float] | None:
@@ -68,7 +89,7 @@ def action_for(ev: dict) -> tuple[str, str, float] | None:
         if random.random() < 0.15:
             return None
         act, delay = random.choice(["reply_1", "reply_2"]), random.uniform(2, 15)
-    return topic("node1", "action"), json.dumps({"v": 1, "ref": ev["id"], "action": act}), delay
+    return topic("node2", "action"), json.dumps({"v": 1, "ref": ev["id"], "action": act}), delay
 
 
 def heartbeat(node: str) -> tuple[str, str]:
