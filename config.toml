@@ -3,6 +3,7 @@
 enableStaticServing = true   # menyajikan folder static/ (font lokal, jalan tanpa internet)
 
 [theme]
+base = "light"                                  # selalu terang, walau browser/HP memakai mode gelap
 font = "Manrope, sans-serif"                   # teks biasa
 headingFont = "'Plus Jakarta Sans', sans-serif" # judul / heading
 headingFontWeights = [800, 700, 700, 600, 600, 600]

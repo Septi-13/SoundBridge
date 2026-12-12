@@ -157,6 +157,11 @@ def get_secret(name):
 
 # ---------------------------------------------------------------- gaya tampilan
 st.markdown("""<style>
+/* cadangan kalau static/ tidak tersaji (mis. lupa upload): ambil font yang sama dari Google Fonts */
+@import url('https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&family=Plus+Jakarta+Sans:wght@600;700;800&display=swap');
+/* panel buatan sendiri selalu berlatar putih -> teksnya dipaksa gelap, aman walau tema gelap aktif */
+.st-key-nodepanel,.st-key-gaugepanel,[class*="st-key-panel_"],.tblwrap,.who,.st-key-loginbox{color:#14171f}
+.st-key-nodepanel p,.st-key-gaugepanel p,[class*="st-key-panel_"] p,.tblwrap td,.who div{color:#14171f}
 [data-testid="stMain"]{background:linear-gradient(180deg,#f7f9fd 0%,#ffffff 60%)}
 [data-testid="stSidebarHeader"]{height:2.2rem;min-height:2.2rem;padding-top:.4rem;padding-bottom:0}
 [data-testid="stSidebarUserContent"]{padding-top:0}
@@ -567,9 +572,9 @@ with tab_live:
                     f"<tr><td>{r.ts:%d/%m %H.%M}</td><td>{pill(NAMES[r.label], COLORS[r.label])}</td>"
                     f"<td>{r.confidence:.0%}</td><td>{r.vibration_level}</td><td>{pill(pl, pc)}</td>"
                     f"<td class='aksi' title='{act}'>{act}</td></tr>")
-            st.markdown("<div class='tblwrap'><table class='sbtable live'><colgroup><col style='width:14%'>"
-                        "<col style='width:21%'><col style='width:12%'><col style='width:8%'><col style='width:19%'>"
-                        "<col style='width:26%'></colgroup><tr><th>Waktu</th><th>Suara</th><th>Keyakinan</th>"
+            st.markdown("<div class='tblwrap'><table class='sbtable live'><colgroup><col style='width:16%'>"
+                        "<col style='width:19%'><col style='width:13%'><col style='width:8%'><col style='width:19%'>"
+                        "<col style='width:25%'></colgroup><tr><th>Waktu</th><th>Suara</th><th>Keyakinan</th>"
                         "<th>Getar</th><th>Status</th><th>Aksi</th></tr>" + "".join(rows) + "</table></div>",
                         unsafe_allow_html=True)
         with right:
