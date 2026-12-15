@@ -21,6 +21,8 @@ def handle(con, topic: str, payload, source: str = "mqtt", rx_ts: str | None = N
         log.warning("DITOLAK %s: %s | %r", topic, e, payload[:120] if payload else payload)
         db.log_rejected(con, source, topic, payload, str(e), ts)
         return False
+    if kind == "event":
+        data["label_raw"] = data["label"]  # label asli model, dipakai untuk pelabelan / akurasi lapangan
     if data.get("label") in db.OLD_LABELS:  # ketukan_normal / bel_panggilan ditampilkan sebagai "tamu"
         data["label"] = db.OLD_LABELS[data["label"]]
     try:

@@ -41,6 +41,15 @@ CREATE TABLE IF NOT EXISTS features (   -- 8 fitur dari ESP32 1 tiap 1,5 dtk (bi
 );
 CREATE INDEX IF NOT EXISTS idx_features_ts ON features(ts);
 
+CREATE TABLE IF NOT EXISTS labeled_feedback (  -- label manual admin untuk melatih ulang model (feedback loop)
+    id              TEXT PRIMARY KEY,   -- = features.feat_id (id pesan soundbridge/node1/features)
+    sound_rms REAL, sound_peak REAL, sound_std REAL, crest_factor REAL,
+    peak_count INTEGER, duration_high REAL, vib_active INTEGER, vib_pulse_count INTEGER,
+    predicted_label TEXT,               -- tebakan ESP32 2 (kosong kalau ESP32 2 tidak mengirim event)
+    label           TEXT NOT NULL,      -- label sebenarnya dari admin
+    labeled_at      TEXT NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS actions (
     id        INTEGER PRIMARY KEY AUTOINCREMENT,
     node      TEXT NOT NULL,
@@ -100,6 +109,12 @@ def connect(path: Path | str = DB_PATH) -> sqlite3.Connection:
     con.execute("PRAGMA journal_mode=WAL")
     con.execute("PRAGMA busy_timeout=5000")
     con.executescript(SCHEMA)
+    cols = {r[1] for r in con.execute("PRAGMA table_info(events)")}
+    for col in ("src", "label_raw"):  # database lama: tambah kolom tanpa menghapus data
+        if col not in cols:
+            con.execute(f"ALTER TABLE events ADD COLUMN {col} TEXT")
+    con.execute("CREATE INDEX IF NOT EXISTS idx_events_src ON events(src)")
+    con.commit()
     migrate_labels(con)
     return con
 
@@ -142,9 +157,10 @@ def insert_event(con, node: str, ev: dict, ts: str) -> bool:
     """True kalau baru, False kalau duplikat."""
     cur = con.execute(
         "INSERT OR IGNORE INTO events (event_id, node, ts, ts_device, label, confidence,"
-        " vibration_level, status, latency_ms) VALUES (?,?,?,?,?,?,?,?,?)",
+        " vibration_level, status, latency_ms, src, label_raw) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
         (ev["id"], node, ts, ev.get("ts_device"), ev["label"], ev["confidence"],
-         ev["vibration_level"], ev["status"], ev.get("latency_ms")))
+         ev["vibration_level"], ev["status"], ev.get("latency_ms"), ev.get("src"),
+         ev.get("label_raw", ev["label"])))
     new = cur.rowcount == 1
     if new:  # aksi yang datang lebih dulu dari kejadiannya (jarang, tapi bisa)
         for aid, a, ats in con.execute("SELECT id, action, ts FROM actions WHERE ref=? AND matched=0",
@@ -241,6 +257,43 @@ def _read(con, sql, ts_cols=("ts",)):
         if c in df:
             df[c] = pd.to_datetime(df[c], format="ISO8601")
     return df
+
+
+# ------------------------------------------------------------------ pelabelan (feedback loop)
+FEEDBACK_CSV_COLS = list(FEATURE_COLS) + ["label"]  # urutan wajib untuk retrain_with_feedback.py
+
+
+def load_features_for_labeling(con, limit=50, vib_only=False) -> pd.DataFrame:
+    """Fitur terbaru ESP32 1 + tebakan ESP32 2 (events.src = features.feat_id) + label yang sudah disimpan."""
+    where = "WHERE f.vib_active = 1" if vib_only else ""
+    sql = (f"SELECT f.ts, f.feat_id AS id, {', '.join('f.' + c for c in FEATURE_COLS)},"
+           " COALESCE(e.label_raw, e.label) AS predicted_label, e.confidence, lf.label AS saved_label"
+           " FROM features f"
+           " LEFT JOIN events e ON e.id = (SELECT MAX(id) FROM events WHERE src = f.feat_id)"
+           " LEFT JOIN labeled_feedback lf ON lf.id = f.feat_id"
+           f" {where} ORDER BY f.id DESC LIMIT {int(limit)}")
+    return _read(con, sql)
+
+
+def save_feedback(con, rows, ts: str) -> int:
+    """rows: dict dengan id, 8 fitur, predicted_label, label. Label ulang menimpa yang lama."""
+    n = 0
+    for r in rows:
+        con.execute(f"INSERT OR REPLACE INTO labeled_feedback (id, {', '.join(FEATURE_COLS)}, predicted_label,"
+                    f" label, labeled_at) VALUES (?{', ?' * len(FEATURE_COLS)}, ?, ?, ?)",
+                    (r["id"], *[r[c] for c in FEATURE_COLS], r.get("predicted_label") or None, r["label"], ts))
+        n += 1
+    con.commit()
+    return n
+
+
+def load_feedback(con) -> pd.DataFrame:
+    return _read(con, "SELECT * FROM labeled_feedback ORDER BY labeled_at", ("labeled_at",))
+
+
+def feedback_csv(con) -> str:
+    return pd.read_sql(f"SELECT {', '.join(FEEDBACK_CSV_COLS)} FROM labeled_feedback ORDER BY labeled_at",
+                       con).to_csv(index=False)
 
 
 def load_events(con) -> pd.DataFrame:

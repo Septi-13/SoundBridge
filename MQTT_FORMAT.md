@@ -98,15 +98,15 @@ Hasil Random Forest + sensor fusion. Dikirim saat ada kejadian (tidak perlu untu
 | `confidence` | angka 0..1 | **ya** | Probabilitas kelas pemenang dari Random Forest (bukan persen) |
 | `vibration_level` | int 0..2 | **ya** | Dari `vib_active` / `vib_pulse_count` jendela yang diklasifikasi |
 | `status` | teks | **ya** | `notified` = diteruskan ke pengguna; `filtered` = ketukan tanpa getar (kemungkinan suara TV/HP), tidak mengganggu pengguna; `escalating` = darurat |
-| `src` | teks | disarankan | `id` pesan `features` yang diklasifikasi, supaya kejadian bisa dilacak ke fiturnya |
+| `src` | teks | **wajib untuk pelabelan** | `id` pesan `features` yang diklasifikasi, supaya kejadian bisa dilacak ke fiturnya |
 | `latency_ms` | int | tidak | Dari jendela selesai direkam sampai event dikirim |
 
 Aturan fusion (dari proposal):
 - `ketukan_normal` dianggap tamu asli kalau ada getar (`vibration_level ≥ 1`). Tanpa getar
   **tetap dikirim** dengan `status:"filtered"`, supaya dashboard bisa menghitung alarm palsu yang tersaring.
 - `bel_panggilan` tidak wajib disertai getar.
-- `gedoran_darurat` dan `teriakan_alarm` = darurat, `status:"escalating"`, ambang keyakinan 70%.
-  Kelas lain ambang 75%.
+- `gedoran_darurat` dan `teriakan_alarm` = darurat, `status:"escalating"`, ambang keyakinan 75%.
+  Tamu (`ketukan_normal`, `bel_panggilan`) ambang 70%; info suara sekitar ambang 45%.
 - `suara_anjing`, `suara_orang`, `klakson_kendaraan` = **info suara sekitar**: `status:"notified"`,
   tanpa getar. Dashboard menampilkannya di tabel dan notifikasi kecil saja.
 - `background_noise` tidak perlu dikirim.

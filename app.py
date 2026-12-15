@@ -27,6 +27,7 @@ import auth
 import db
 import ingest
 import model_info
+import protocol
 import simulator as sim
 
 st.set_page_config(page_title="SoundBridge Home+", page_icon=":material/hearing:", layout="wide")
@@ -76,7 +77,9 @@ class _Fallback(dict):
 LABEL_INFO = _Fallback(LABEL_INFO, lambda k: (str(k), "volume", "#9aa0a6"))
 COLORS = _Fallback({k: v[2] for k, v in LABEL_INFO.items()}, lambda k: "#9aa0a6")
 NAMES = _Fallback({k: v[0] for k, v in LABEL_INFO.items()}, lambda k: str(k))
-THRESHOLD = {"teriakan_alarm": 0.70, "gedoran_darurat": 0.70}  # tamu 0.75 (tabel 7.1 proposal)
+# ambang keyakinan = Receiver_Node.ino (ESP32 2): darurat 75%, tamu 70%, info suara sekitar 45%
+THRESHOLD = _Fallback({"teriakan_alarm": 0.75, "gedoran_darurat": 0.75, "suara_anjing": 0.45,
+                       "suara_orang": 0.45, "klakson_kendaraan": 0.45}, lambda k: 0.70)
 AMAN_COLOR = "#2e7d4f"
 TILE_COLORS = {"blue": "#2a78d6", "amber": "#d98a0b", "red": "#d62a2a", "grey": "#6b7280", "purple": "#6d3fd6",
                "green": "#1baf6a"}
@@ -608,7 +611,7 @@ def assistant_panel():
 # ---------------------------------------------------------------- tab
 tab_names = [":material/sensors: Pemantauan", ":material/bar_chart: Riwayat"]
 if IS_ADMIN:
-    tab_names.append(":material/memory: Metrik Model")
+    tab_names += [":material/memory: Metrik Model", ":material/label: Pelabelan Dataset"]
 tabs = st.tabs(tab_names)
 tab_live, tab_hist = tabs[0], tabs[1]
 
@@ -687,7 +690,7 @@ with tab_live:
             with st.container(key="gaugepanel"):
                 panel_title("Keyakinan prediksi terakhir")
                 if g is not None:
-                    thr = THRESHOLD.get(g.label, 0.75)
+                    thr = THRESHOLD[g.label]
                     low = g.confidence < thr
                     bar = rgba(color, .35) if low else color   # pudar = model kurang yakin
                     fig = go.Figure(go.Indicator(
@@ -909,3 +912,151 @@ if IS_ADMIN:
                                     for l, v in m["per_class"].items()]
                             html_table(["Kelas", "Presisi", "Recall", "F1"], rows, [46, 18, 18, 18],
                                        right=(1, 2, 3))
+
+
+# ---------------------------------------------------------------- PELABELAN DATASET (admin)
+if IS_ADMIN:
+    with tabs[3]:
+        st.markdown("<h3 style='margin:0 0 4px'>Pelabelan Dataset (Active Learning / Feedback Loop)</h3>",
+                    unsafe_allow_html=True)
+        st.markdown("Beri label sebenarnya pada fitur asli dari ESP32 1, lalu unduh CSV-nya untuk melatih ulang "
+                    "model. Tebakan ESP32 2 diambil dari event yang `src`-nya sama dengan `id` fitur.")
+        def quick_save(fid, label):
+            """Dipanggil tombol label cepat; fid = baris yang tampil saat tombol diklik."""
+            r = db.load_features_for_labeling(con, 300)
+            r = r[r.id == fid]
+            if r.empty:
+                return
+            r = r.iloc[0]
+            db.save_feedback(con, [{"id": fid, **{c: r[c] for c in db.FEATURE_COLS},
+                                    "predicted_label": r.predicted_label if pd.notna(r.predicted_label) else None,
+                                    "label": label}], datetime.now().isoformat(timespec="seconds"))
+            st.session_state.pop("label_editor", None)
+            st.toast(f"{fid} dilabel {label}", icon=":material/check_circle:")
+
+        def quick_skip(fid):
+            st.session_state.setdefault("lab_skip", set()).add(fid)
+
+        @st.fragment(run_every=2)
+        def quick_label():
+            """Label cepat: suara/getaran terbaru yang belum dilabel, cukup klik nama kelasnya."""
+            pool = db.load_features_for_labeling(con, 200)
+            skip = st.session_state.get("lab_skip", set())
+            act = pool[pool.saved_label.isna() & ~pool.id.isin(skip)
+                       & ((pool.vib_active == 1) | pool.predicted_label.notna() | (pool.sound_peak >= 320))]
+            with st.container(key="panel_quick"):
+                panel_title("Label cepat", "mic")
+                if act.empty:
+                    st.markdown("Belum ada suara atau getaran baru yang perlu dilabel. Panel ini terisi otomatis "
+                                "begitu ESP32 1 menangkap suara atau getaran.")
+                    return
+                r = act.iloc[0]   # terbaru
+                tebak = (f"tebakan ESP32 2: <b>{r.predicted_label}</b> ({r.confidence:.0%})"
+                         if pd.notna(r.predicted_label) else "tidak ada tebakan ESP32 2")
+                st.markdown(f"<div class='sensorval'>{r.ts:%H.%M.%S} · <b>{r.id}</b> · peak {r.sound_peak:.0f} · "
+                            f"rms {r.sound_rms:.0f} · getar {'ya' if r.vib_active else 'tidak'} "
+                            f"({int(r.vib_pulse_count)} pulsa) · {tebak}"
+                            f"{f' · {len(act) - 1} suara lain belum dilabel' if len(act) > 1 else ''}</div>",
+                            unsafe_allow_html=True)
+                st.write("")
+                cols = st.columns(4)
+                for i, lab in enumerate(protocol.MODEL_LABELS):
+                    cols[i % 4].button(lab, key=f"ql_{lab}", use_container_width=True,
+                                       type="primary" if lab == r.predicted_label else "secondary",
+                                       on_click=quick_save, args=(r.id, lab))
+                st.button("Lewati suara ini", key="ql_skip", icon=":material/skip_next:",
+                          on_click=quick_skip, args=(r.id,))
+
+        quick_label()
+        st.write("")
+
+        def auto_save_label(key):
+            # Dipanggil otomatis begitu admin memilih label di kolom actual_label.
+            edits = st.session_state.get(key, {}).get("edited_rows", {})
+            snap = st.session_state.get("lab_snap")
+            if snap is None or snap[0] != key:
+                return
+            feats = snap[1]
+            rows = []
+            for idx, change in edits.items():
+                lab = change.get("actual_label")
+                if lab is None or int(idx) >= len(feats):
+                    continue
+                r = feats.iloc[int(idx)]
+                rows.append({"id": r["id"], **{c: r[c] for c in db.FEATURE_COLS},
+                             "predicted_label": r["predicted_label"] if pd.notna(r["predicted_label"]) else None,
+                             "label": lab})
+            if rows:
+                db.save_feedback(con, rows, datetime.now().isoformat(timespec="seconds"))
+                st.toast(f"Tersimpan: {rows[-1]['id']} = {rows[-1]['label']}", icon=":material/check_circle:")
+            muat_ulang_tabel()
+
+        def muat_ulang_tabel():
+            # Ganti versi tabel: data dibaca ulang dan tabel mulai bersih lagi
+            st.session_state.lab_ver = st.session_state.get("lab_ver", 0) + 1
+
+        @st.fragment
+        def label_table():
+            f1, f2 = st.columns([2, 1])
+            pilih = f1.radio("Tampilkan", ["Semua fitur, 50 baris terakhir", "Hanya yang ada getaran (vib_active = 1)"],
+                             horizontal=True)
+            f2.button("Muat data terbaru", icon=":material/refresh:", on_click=muat_ulang_tabel)
+            # Tabel tidak bergerak sendiri supaya label tidak salah baris saat data baru masuk.
+            # Tabel dibaca ulang setiap kali label tersimpan atau tombol "Muat data terbaru" diklik.
+            key = f"label_editor_{st.session_state.get('lab_ver', 0)}_{'getar' if pilih.startswith('Hanya') else 'semua'}"
+            snap = st.session_state.get("lab_snap")
+            if snap is None or snap[0] != key:
+                feats = db.load_features_for_labeling(con, 50, vib_only=pilih.startswith("Hanya"))
+                st.session_state.lab_snap = (key, feats)
+            else:
+                feats = snap[1]
+            if feats.empty:
+                st.info("Belum ada data fitur dari ESP32 1 (topik soundbridge/node1/features).")
+                return
+            view = feats[["ts", "id", "sound_rms", "sound_peak", "vib_active", "vib_pulse_count",
+                          "predicted_label", "confidence", "saved_label"]].rename(
+                columns={"ts": "waktu", "saved_label": "actual_label"})
+            st.data_editor(
+                view, key=key, hide_index=True, use_container_width=True,
+                on_change=auto_save_label, args=(key,),
+                disabled=[c for c in view.columns if c != "actual_label"],
+                column_config={
+                    "waktu": st.column_config.DatetimeColumn("waktu", format="DD/MM HH:mm:ss"),
+                    "confidence": st.column_config.NumberColumn("confidence", format="percent"),
+                    "actual_label": st.column_config.SelectboxColumn(
+                        "actual_label", options=list(protocol.MODEL_LABELS),
+                        help="Pilih label sebenarnya, langsung tersimpan otomatis."),
+                })
+
+        label_table()
+
+        st.write("")
+
+        @st.fragment(run_every=5)
+        def label_stats():
+            fb = db.load_feedback(con)
+            with st.container(key="panel_feedback"):
+                panel_title("Statistik dataset tambahan", "act")
+                if fb.empty:
+                    st.markdown("Belum ada data yang dilabeli.")
+                else:
+                    withpred = fb[fb.predicted_label.notna()]
+                    acc = (withpred.predicted_label == withpred.label).mean() if len(withpred) else None
+                    tiles([("Sampel berlabel", len(fb), "blue", ""),
+                           ("Punya tebakan ESP32 2", len(withpred), "purple", ""),
+                           ("Akurasi lapangan", f"{acc:.0%}" if acc is not None else "–", "green",
+                            "predicted_label == label, hanya baris yang punya tebakan ESP32 2")], cols=3)
+                    counts = fb.label.value_counts()
+                    rows = [[c, int(counts.get(c, 0)),
+                             int(((withpred.label == c) & (withpred.predicted_label == c)).sum()),
+                             int((withpred.label == c).sum())] for c in protocol.MODEL_LABELS]
+                    html_table(["Kelas (label)", "Jumlah sampel", "Tebakan benar", "Punya tebakan"], rows,
+                               [40, 20, 20, 20], right=(1, 2, 3))
+                    st.markdown("Baris tanpa tebakan ESP32 2 (misalnya `background_noise` atau keyakinan di bawah "
+                                "ambang) tetap masuk dataset, tapi tidak dihitung di akurasi lapangan.")
+                st.download_button("Download dataset_feedback_real.csv", db.feedback_csv(con),
+                                   "dataset_feedback_real.csv", "text/csv", icon=":material/download:",
+                                   disabled=fb.empty)
+
+        label_stats()
+

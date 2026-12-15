@@ -6,7 +6,7 @@ Jalankan perintah dari dalam folder ini, supaya `.streamlit/config.toml` (font) 
 
 ```bash
 pip install -r requirements.txt
-python -m pytest -q tests            # 39 tes validasi, penyimpanan & asisten
+python -m pytest -q tests            # 42 tes validasi, penyimpanan & asisten
 streamlit run app.py                 # masuk sebagai admin, mode "Simulasi" di sidebar
 ```
 
@@ -81,6 +81,7 @@ Ada tombol unduh CSV di tab Riwayat, atau lewat skrip: `python export_csv.py --s
 | `db.py` | Skema SQLite (events, actions, sensor, nodes, rejected) + ekspor CSV |
 | `mqtt_receiver.py` | Penerima MQTT (reconnect otomatis, subscribe ulang, tahan pesan rusak) |
 | `serial_receiver.py` | Penerima Serial USB (tahan kabel dicabut) |
+| Tab Pelabelan Dataset (admin) | Label manual fitur ESP32 1 → tabel `labeled_feedback` → `dataset_feedback_real.csv` |
 | `fake_publisher.py` | ESP32 1 + ESP32 2 palsu untuk tes |
 | `simulator.py` | Pembuat pesan palsu sesuai format |
 | `mosquitto.conf` | Konfigurasi broker untuk LAN |

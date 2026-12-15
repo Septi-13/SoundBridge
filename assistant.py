@@ -19,7 +19,8 @@ import model_info
 LABEL_ID = {"tamu": "Tamu", "gedoran_darurat": "Gedoran darurat", "teriakan_alarm": "Teriakan / alarm",
             "background_noise": "Kebisingan latar", "suara_anjing": "Suara anjing", "suara_orang": "Suara orang",
             "klakson_kendaraan": "Klakson kendaraan"}
-THRESHOLD = {"teriakan_alarm": 0.70, "gedoran_darurat": 0.70}  # lainnya 0.75 (tabel 7.1 proposal)
+THRESHOLD = {"teriakan_alarm": 0.75, "gedoran_darurat": 0.75, "suara_anjing": 0.45, "suara_orang": 0.45,
+             "klakson_kendaraan": 0.45}  # lainnya 0.70 (= ESP32 2)
 DARURAT = {"teriakan_alarm", "gedoran_darurat"}
 # Model Gemini: dicoba berurutan. Bisa diganti lewat GEMINI_MODEL di secrets.toml / env.
 DEFAULT_MODELS = ["gemini-3.8-flash", "gemini-3.5-flash-lite"]
@@ -43,7 +44,7 @@ Aturan wajib:
    getaran pintu bisa disaring (status filtered) karena kemungkinan suara TV/HP; gedoran_darurat
    (biasanya getaran kuat 2 + audio keras) dan teriakan_alarm (teriakan atau alarm/sirene) adalah
    kelas darurat; suara_anjing, suara_orang, dan klakson_kendaraan adalah info suara sekitar (bukan
-   tamu, bukan darurat, tanpa getar HP); threshold keyakinan 75% untuk tamu dan 70% untuk darurat.
+   tamu, bukan darurat, tanpa getar HP); threshold keyakinan 70% untuk tamu, 75% untuk darurat, 45% untuk info suara sekitar.
    Perangkat: ESP32 1 (sensor, mengirim fitur) dan ESP32 2 (Random Forest + OLED + push button untuk
    konfirmasi darurat).
 7. Jangan menampilkan JSON mentah. Maksimal sekitar 150 kata kecuali diminta lebih."""
@@ -106,7 +107,7 @@ def build_context(events: pd.DataFrame, sensor: pd.DataFrame, nodes: pd.DataFram
         ctx["prediksi_terakhir"] = None
     else:
         last = events.iloc[-1]
-        thr = THRESHOLD.get(last.label, 0.75)
+        thr = THRESHOLD.get(last.label, 0.70)
         ctx["prediksi_terakhir"] = {**_event_dict(last), "threshold": thr,
                                     "lolos_threshold": bool(last.confidence >= thr),
                                     "sensor_sekitar_kejadian": sensor_near(sensor, last.ts)}
